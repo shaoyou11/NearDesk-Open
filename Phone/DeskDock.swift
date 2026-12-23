@@ -192,13 +192,15 @@ private struct DockMaterial: ViewModifier {
 }
 
 private struct DockMark: View {
+  @AppStorage("iconMotion") private var iconMotion = true
   let index: Int
   let selected: Bool
   let classicTint: Color?
   private var tint: Color { classicTint ?? Journal.paper(0x74DFA4, 0x146D4A) }
   private var ink: Color { classicTint != nil ? Color.primary : selected ? Journal.paper(0x217653, 0xB8F4CD) : Journal.ink }
   let replay: Int
-  @Environment(\.accessibilityReduceMotion) private var quiet
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private var quiet: Bool { reduceMotion || !iconMotion }
   @Environment(\.colorScheme) private var scheme
   private var face: Color { scheme == .dark ? .black : .white }
   private var accent: Color { selected ? tint : face }
@@ -208,10 +210,10 @@ private struct DockMark: View {
       initialValue: CGFloat(1), trigger: selected && !quiet ? replay : -1
     ) { view, t in
       view.scaleEffect(!animate ? 1 : 1 + 0.1 * sin(.pi * t))
-        .rotationEffect(.degrees(index == 3 && animate ? 90 * Double(t - 1) : 0))
+        .rotationEffect(.degrees(index == 3 && animate ? 360 * Double(t) : 0))
     } keyframes: { _ in
       MoveKeyframe(0)
-      CubicKeyframe(1, duration: 0.44)
+      CubicKeyframe(1, duration: index == 3 ? 0.58 : 0.44)
     }
   }
   @ViewBuilder private var mark: some View {
@@ -231,11 +233,16 @@ private struct DockMark: View {
               quiet ? nil : .snappy(duration: 0.32).delay(0.025 * Double(n)), value: selected)
         }
       case 2:
+        let spin = selected && !quiet
         Circle().padding(1)
         Capsule().fill(face).frame(width: 2, height: 7).offset(y: -3).rotationEffect(.degrees(-60))
         Capsule().fill(accent).frame(width: 2.5, height: 9).offset(y: -4)
-          .rotationEffect(.degrees(selected ? 50 : quiet ? 50 : -310))
-          .animation(quiet ? nil : .smooth(duration: 0.48), value: selected)
+          .keyframeAnimator(initialValue: 360.0, trigger: spin ? replay : -1) { hand, turn in
+            hand.rotationEffect(.degrees(50 + (spin ? turn : 0)))
+          } keyframes: { _ in
+            MoveKeyframe(0.0)
+            CubicKeyframe(360.0, duration: 0.56)
+          }
       default:
         Image(systemName: "gearshape.fill").font(.system(size: 23, weight: .bold))
         Circle().frame(width: 11, height: 11)

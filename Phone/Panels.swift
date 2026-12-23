@@ -149,7 +149,7 @@ extension Connected {
       }.scrollBounceBehavior(.basedOnSize)
     }
     .foregroundStyle(SettingHue.ink)
-    .font(.subheadline)
+    .font(.subheadline.weight(.medium))
     .animation(motion, value: m.pending?.id)
     .safeAreaInset(edge: .bottom) {
       if !m.result.isEmpty {
@@ -308,6 +308,9 @@ extension Connected {
       }.padding(16).foregroundStyle(SettingHue.deep).background(SettingHue.fog.fill, in: RoundedRectangle(cornerRadius: 24)).padding(.top, 38)
     }
   }
+  private var iconSwitch: some View {
+    Toggle(isOn: $iconMotion) { Label("图标动画", systemImage: "sparkles") }
+  }
   private var stylePicker: some View {
     HStack {
       Label("界面风格", systemImage: "rectangle.3.group")
@@ -336,6 +339,7 @@ extension Connected {
       HStack(spacing: 0) {
         ForEach(themeColors.indices, id: \.self) { i in themeChoice(i) }
       }.padding(.vertical, 26)
+      iconSwitch.settingRow(.lilac)
       Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "hand.tap") }.settingRow(.peach)
     }
   }
@@ -393,22 +397,19 @@ enum SettingHue: Int {
 }
 private struct SettingBanner: View {
   let title: String, value: String, note: String, hue: SettingHue, asset: String
-  @Environment(\.accessibilityReduceMotion) private var quiet
-  @State private var appeared = false
   init(_ title: String, _ value: String, _ note: String, _ hue: SettingHue, _ asset: String) {
     self.title = title; self.value = value; self.note = note; self.hue = hue; self.asset = asset
   }
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 19) {
-        Text(title).font(.subheadline)
+        Text(title).font(.subheadline.weight(.medium))
         Text(value).font(.system(size: 25, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.54)
           .contentTransition(.numericText())
         Text(note).font(.footnote)
       }.frame(maxWidth: .infinity, alignment: .leading)
       Image(asset).resizable().scaledToFit().frame(maxWidth: 130, maxHeight: 124)
-        .scaleEffect(appeared || quiet ? 1 : 0.82).rotationEffect(.degrees(appeared || quiet ? 0 : -9))
-        .onAppear { withAnimation(quiet ? nil : .spring(duration: 0.48, bounce: 0.38)) { appeared = true } }
+        .modifier(StickerArrival())
         .accessibilityHidden(true)
     }.padding(20).frame(minHeight: 164)
       .background(hue == .green ? Color(red: 0.77, green: 0.94, blue: 0.66) : hue.fill, in: RoundedRectangle(cornerRadius: 28))
@@ -421,7 +422,7 @@ private struct SettingLink: View {
     HStack(spacing: 8) {
       Label(name, systemImage: icon).layoutPriority(1)
       Spacer(minLength: 2)
-      Text(value).font(.footnote).foregroundStyle(.secondary)
+      Text(value).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
       Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
     }.foregroundStyle(SettingHue.ink).font(.subheadline).settingRow(hue)
   }
@@ -432,7 +433,7 @@ private struct PreferenceLabel: LabelStyle {
     HStack(spacing: 13) {
       configuration.icon.foregroundStyle(SettingHue.deep).frame(width: 36, height: 36)
         .background(hue.fill, in: RoundedRectangle(cornerRadius: 11))
-      configuration.title
+      configuration.title.font(.subheadline.weight(.medium))
     }
   }
 }
@@ -540,6 +541,7 @@ private struct AboutNearDesk: View {
 }
 
 private struct DeviceJournal<Wake: View>: View {
+  @AppStorage("iconMotion") private var iconMotion = true
   let wake: () -> Wake
   @ObservedObject var m: Monitor
   let d: Desk
@@ -789,7 +791,7 @@ private struct DeviceJournal<Wake: View>: View {
         VStack(alignment: .leading, spacing: 20) {
           VStack(spacing: 13) {
             Image(systemName: "display").font(.system(size: 48)).foregroundStyle(Color.indigo)
-              .symbolEffect(.pulse, isActive: !quiet && m.pending?.target == d.id)
+              .symbolEffect(.pulse, isActive: iconMotion && !quiet && m.pending?.target == d.id)
             Text(h.screen).font(.title3.weight(.semibold))
             Text(!d.lit ? "屏幕已熄灭" : h.controls.isEmpty ? "点按探测，读取 DDC/CI 硬件参数。" : h.resolution)
               .font(.footnote).opacity(0.8)
@@ -1056,6 +1058,7 @@ extension Connected {
           }
         }
         Divider()
+        iconSwitch
         Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "hand.tap") }
       }.slab()
       VStack(spacing: 0) {
@@ -1082,7 +1085,7 @@ private struct ClassicPreferenceLabel: LabelStyle {
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 10) {
       configuration.icon.foregroundStyle(tint).frame(width: 21)
-      configuration.title
+      configuration.title.font(.subheadline.weight(.medium))
     }
   }
 }

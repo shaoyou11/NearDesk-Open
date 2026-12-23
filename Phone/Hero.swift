@@ -30,6 +30,8 @@ struct Badge: View {
 }
 struct SignalPlot: View {
   let d: Desk
+  var opensDetail = false
+  @State private var showingDetail = false
   var expanded = false
   var journal = false
   var onSelect: ((Reading?) -> Void)? = nil
@@ -50,7 +52,18 @@ struct SignalPlot: View {
     let mark = nearest
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline) {
-        Text(journal && !expanded ? (historical ? "历史采样" : "最近 60 秒") : "蓝牙信号").font(.headline)
+        if opensDetail {
+          Button { showingDetail = true } label: {
+            HStack(spacing: 4) {
+              Text("蓝牙信号").font(.headline)
+              Image(systemName: "chevron.right").font(.caption)
+            }.frame(minHeight: 44)
+          }.buttonStyle(Press()).sheet(isPresented: $showingDetail) {
+            SignalDetails(d: d, journal: false)
+          }
+        } else {
+          Text(journal && !expanded ? (historical ? "历史采样" : "最近 60 秒") : "蓝牙信号").font(.headline)
+        }
         Spacer()
         if let mark { Text(china(mark.id, "HH:mm:ss")).font(.caption).foregroundStyle(.secondary) }
         if historical && mark == nil && !points.isEmpty {
@@ -173,19 +186,67 @@ enum Journal {
   static let ink = paper(0x10271F,0xF0F9F3)
 }
 
+private struct HomeDetailHeader: ViewModifier {
+  let title: String
+  @Environment(\.dismiss) private var dismiss
+  func body(content: Content) -> some View {
+    content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { dismiss() } label: { Image(systemName: "arrow.left") }
+            .accessibilityLabel("返回")
+        }
+      }
+      .presentationDetents([.large])
+  }
+}
+extension View {
+  func homeDetail(_ title: String) -> some View { modifier(HomeDetailHeader(title: title)) }
+}
+
 struct StickerArrival: ViewModifier {
   @Environment(\.accessibilityReduceMotion) private var quiet
+  @AppStorage("iconMotion") private var enabled = true
   @State private var landed = false
-  var delay: Double = 0.06
   func body(content: Content) -> some View {
-    content.rotationEffect(.degrees(landed || quiet ? 0 : -11), anchor: .bottom)
-      .scaleEffect(landed || quiet ? 1 : 0.76, anchor: .bottom)
-      .offset(y: landed || quiet ? 0 : 9)
-      .onAppear {
-        withAnimation(quiet ? nil : .spring(duration: 0.52, bounce: 0.32).delay(delay)) {
-          landed = true
-        }
+    let resting = landed || quiet || !enabled
+    content.rotationEffect(.degrees(resting ? 0 : -11), anchor: .bottom)
+      .scaleEffect(resting ? 1 : 0.76, anchor: .bottom)
+      .offset(y: resting ? 0 : 9)
+      .task {
+        guard enabled && !quiet else { landed = true; return }
+        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+        withAnimation(.spring(duration: 0.52, bounce: 0.32)) { landed = true }
       }.onDisappear { landed = false }
+  }
+}
+
+struct SignalDetails: View {
+  let d: Desk
+  let journal: Bool
+  var body: some View {
+    let samples = d.hardware?.points ?? []
+    let end = (!d.connected || !d.recent || d.signal == nil) ? (samples.last?.id ?? d.stamp) : d.stamp
+    let points = samples.filter { (0...60).contains(end.timeIntervalSince($0.id)) }.sorted { $0.id < $1.id }
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          SignalPlot(d: d, expanded: true, journal: journal)
+          if let first = points.first, let last = points.last {
+            Text("采样概况").font(.headline)
+            VStack(spacing: 14) {
+              LabeledContent("采样时段", value: china(first.id, "HH:mm:ss") + " – " + china(last.id, "HH:mm:ss"))
+              Divider()
+              LabeledContent("信号范围", value: "\(points.map(\.value).min() ?? first.value) 至 \(points.map(\.value).max() ?? last.value) dBm")
+              Divider()
+              LabeledContent("采样次数", value: "\(points.count) 次")
+            }.font(.subheadline.weight(.medium)).monospacedDigit().slab()
+            Text("沿折线滑动，查看对应时刻的信号强度。").font(.footnote).foregroundStyle(.secondary)
+          }
+        }.padding(.horizontal, 20).padding(.vertical, 15)
+      }.background(Color(uiColor: journal ? .systemBackground : .systemGroupedBackground))
+        .homeDetail("蓝牙信号")
+    }
   }
 }
 
@@ -237,12 +298,7 @@ struct JournalSignal: View {
         .background(Journal.sky,in:RoundedRectangle(cornerRadius:25))
     }.buttonStyle(Press()).matchedTransitionSource(id:"signal",in:zoom)
       .sheet(isPresented:$details) {
-        NavigationStack {
-          ScrollView {
-            SignalPlot(d:d,expanded:true,journal:true).padding()
-          }.navigationTitle("蓝牙信号").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { details = false } }
-        }.presentationDetents([.medium,.large]).journalZoom("signal", zoom, quiet)
+        SignalDetails(d: d, journal: true).journalZoom("signal", zoom, quiet)
       }
   }
 }
@@ -268,7 +324,7 @@ struct TodayCard: View {
       }.padding(15).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
         .background(Journal.orange,in:RoundedRectangle(cornerRadius:25))
         .overlay(alignment:.bottomTrailing) {
-          Image("JournalChair").resizable().scaledToFit().frame(width:78).modifier(StickerArrival(delay: 0.12)).padding(3).accessibilityHidden(true)
+          Image("JournalChair").resizable().scaledToFit().frame(width:78).padding(3).accessibilityHidden(true)
         }
     }.buttonStyle(Press()).matchedTransitionSource(id:"today",in:zoom)
       .sheet(isPresented:$details) {
@@ -283,7 +339,7 @@ struct TodayCard: View {
                     if let current = day.current { Text("本次 " + DeskDay.duration(day.end.timeIntervalSince(current))).font(.caption) }
                   }
                   Spacer()
-                  Image("JournalChair").resizable().scaledToFit().frame(width:92).modifier(StickerArrival())
+                  Image("JournalChair").resizable().scaledToFit().frame(width:92)
                 }
                 timeline
               }.padding(.vertical,6)
@@ -296,8 +352,9 @@ struct TodayCard: View {
             } footer: {
               Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
             }
-          }.navigationTitle("今日工位").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { details = false } }
+          }.listSectionSpacing(18).contentMargins(.top, 15, for: .scrollContent)
+            .scrollContentBackground(.hidden).background(Color(uiColor: .systemBackground))
+            .homeDetail("今日工位")
         }.journalZoom("today",zoom,quiet)
       }
   }
@@ -427,9 +484,8 @@ struct ClassicTodayCard: View {
             } footer: {
               Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
             }
-          }.navigationTitle("今日工位").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { details = false } }
-        }.presentationDetents([.medium, .large])
+          }.contentMargins(.top, 15, for: .scrollContent).homeDetail("今日工位")
+        }
       }
   }
   var elapsed: some View {

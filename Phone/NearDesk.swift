@@ -90,7 +90,7 @@ struct Connected: View {
   private var fitsFive: Bool {
     textSize <= .large && historyTop > 0 && homeHeight - historyTop >= 80 + 5 * EventRow.denseHeight
   }
-  @State private var arrived = false
+  @AppStorage("iconMotion") var iconMotion = true
   @State var securityEditor: SecurityPlan?
   @State var filter = 0
   @State private var historyDay: String?
@@ -242,7 +242,7 @@ struct Connected: View {
                 Button {
                   refresh()
                 } label: {
-                  Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed)
+                  Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: iconMotion && !quiet ? refreshed : 0)
                     .refreshBadge(classicTint: classic ? tint : nil)
                 }.accessibilityLabel("同步快照")
               }
@@ -329,7 +329,7 @@ struct Connected: View {
                   Text(operationText)
                 } icon: {
                   Image(systemName: operationIcon).symbolEffect(
-                    .rotate, isActive: m.pending != nil && !quiet)
+                    .rotate, isActive: m.pending != nil && !quiet && iconMotion)
                 }
               } else {
                 Label(
@@ -365,10 +365,9 @@ struct Connected: View {
           Image(systemName: "desktopcomputer").resizable().scaledToFit().padding(18)
         }
       }.frame(maxWidth: 146).shadow(color:.black.opacity(0.13),radius:3,y:4)
-        .rotationEffect(.degrees(!quiet && !arrived ? -9 : 0))
-        .scaleEffect(quiet || arrived ? 1 : 0.78)
+        .modifier(StickerArrival())
         .overlay {
-          if !quiet {
+          if !quiet && iconMotion {
             Circle().stroke(tint.opacity(0.35),lineWidth:1.5)
               .scaleEffect(ripple ? 1.5 : 0.7).opacity(ripple ? 0 : 1)
               .opacity(ripple ? 1 : 0).allowsHitTesting(false)
@@ -405,8 +404,6 @@ struct Connected: View {
       }.frame(minHeight:32)
       lockControl
     }.padding(16).background(Journal.lime,in:RoundedRectangle(cornerRadius:28))
-      .onAppear { withAnimation(quiet ? nil : .spring(duration:0.54,bounce:0.32)) { arrived = true } }
-      .onDisappear { arrived = false }
   }
   var home: some View {
     let day = DeskDay(d)
@@ -442,7 +439,7 @@ struct Connected: View {
   }
   func metric(_ icon: String, _ title: String) -> some View {
     Label(title, systemImage: icon).font(.subheadline.weight(.medium)).lineLimit(1)
-      .minimumScaleFactor(0.8).frame(maxWidth: .infinity).contentTransition(.symbolEffect(.replace))
+      .minimumScaleFactor(0.8).frame(maxWidth: .infinity).contentTransition(quiet || !iconMotion ? .identity : .symbolEffect(.replace))
   }
   func rows(_ list: [Moment]) -> some View {
     VStack(spacing: 0) {
@@ -479,6 +476,7 @@ private enum JournalDates {
 }
 
 private struct JournalHistory: View {
+  @AppStorage("iconMotion") private var iconMotion = true
   let d: Desk
   @Binding var filter: Int
   @Binding var historyDay: String?
@@ -593,9 +591,10 @@ private struct JournalHistory: View {
           }
           Spacer(minLength: 0)
           Image("JournalCalendar").resizable().scaledToFit().frame(width: 96, height: 96)
+            .modifier(StickerArrival())
             .accessibilityHidden(true)
             .phaseAnimator([0.0, -7, 3], trigger: focus) { view, angle in
-              view.rotationEffect(.degrees(quiet ? 0 : angle))
+              view.rotationEffect(.degrees(quiet || !iconMotion ? 0 : angle))
             } animation: { _ in quiet ? nil : .snappy(duration: 0.16) }
         }.padding(.horizontal, 9).contentShape(Rectangle())
       }.buttonStyle(Press()).disabled(days.isEmpty).accessibilityHint("按日期查看")
@@ -776,7 +775,7 @@ struct JournalReceipt: View {
   let event: Moment
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var quiet
-  @State private var appeared = false
+
   private var preceding: ArraySlice<Moment> {
     guard let index = d.events.firstIndex(where: { $0.id == event.id }) else { return [] }
     return d.events.suffix(from: index + 1)
@@ -790,8 +789,7 @@ struct JournalReceipt: View {
     JournalPage(title: "动态详情", action: "完成", enabled: true, perform: { dismiss() }) {
       VStack(spacing: 16) {
         Image("JournalMac").resizable().scaledToFit().frame(width: 144, height: 124)
-          .scaleEffect(appeared || quiet ? 1 : 0.77)
-          .rotationEffect(.degrees(appeared || quiet ? 0 : -9))
+          .modifier(StickerArrival())
           .accessibilityHidden(true)
         Text(event.title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
         Text(china(event.date, "M 月 d 日  ·  HH:mm:ss")).font(.callout.monospacedDigit())
@@ -816,7 +814,7 @@ struct JournalReceipt: View {
           row("clock.arrow.circlepath", "前一条动态", prior.title + " · " + china(prior.date, format))
         }
       }
-    }.onAppear { withAnimation(quiet ? nil : .spring(duration: 0.52, bounce: 0.34)) { appeared = true } }
+    }
   }
 
   private func row(_ icon: String, _ title: String, _ value: String) -> some View {
@@ -899,16 +897,16 @@ extension Connected {
           Text(feedback.label).font(.caption).lineLimit(1).foregroundStyle(.secondary)
         }
         Group {
-          if feedback == .syncing && !quiet {
+          if feedback == .syncing && !quiet && iconMotion {
             Image(systemName: "arrow.clockwise").symbolEffect(.rotate, options: .repeating, isActive: true)
           } else {
             Image(systemName: feedback.icon)
           }
         }
-          .contentTransition(quiet ? .identity : .symbolEffect(.replace))
+          .contentTransition(quiet || !iconMotion ? .identity : .symbolEffect(.replace))
           .rotationEffect(
             .degrees(
-              quiet
+              quiet || !iconMotion
                 ? 0
                 : feedback == .idle ? min(1, pullDistance / threshold) * 250 : 0)
           )
@@ -1042,7 +1040,7 @@ struct MachineSheet: View {
           }
         }
         .frame(height: 116)
-        .scaleEffect(entered ? 1 : 0.86).rotationEffect(.degrees(entered ? 0 : -5))
+        .modifier(StickerArrival())
         .accessibilityHidden(true)
         Text(desk.name).font(.title3.bold())
         Text("\(v.system)   ·   \(v.cores) 核   ·   \(v.memoryTotal / 1_073_741_824) GB")
@@ -1231,12 +1229,7 @@ struct MachineSheet: View {
           withAnimation(quiet ? nil : .spring(duration: 0.54, bounce: 0.22)) { entered = true }
         }
       }
-        .navigationTitle("运行状态").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .topBarLeading) {
-            Button { dismiss() } label: { Image(systemName: "arrow.left") }.accessibilityLabel("返回")
-          }
-        }
+        .homeDetail("运行状态")
     }
   }
 }
@@ -1296,7 +1289,7 @@ extension Connected {
               }
             }
               .overlay {
-                if !quiet {
+                if !quiet && iconMotion {
                   Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
                     .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
                     .allowsHitTesting(false)
@@ -1341,7 +1334,7 @@ extension Connected {
         lockControl
       }.slab()
       ClassicTodayCard(day: DeskDay(d))
-      SignalPlot(d: d)
+      SignalPlot(d: d, opensDetail: true)
       HStack {
         Text("最近动态").font(.headline)
         Spacer()
@@ -1790,8 +1783,7 @@ private struct ClassicMachineSheet: View {
           }
         }.padding()
       }.background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("运行状态").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("完成") { dismiss() } }
+        .homeDetail("运行状态")
     }
   }
 }
