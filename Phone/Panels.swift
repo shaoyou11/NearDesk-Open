@@ -162,11 +162,6 @@ extension Connected {
                 tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 13))
             }.buttonStyle(Press()).disabled(blocked || !r.wake)
           }
-          Text(
-            r.quick
-              ? "强信号或短时间内多次靠近可先点亮屏幕。"
-              : "只调整亮屏，确认回座仍需连续 \(max(3,r.hits)) 次达到 \(max(-62,r.near)) dBm。"
-          ).font(.footnote).foregroundStyle(.secondary)
           Divider()
           line("cellularbars", "靠近 / 离开", "\(r.near) / \(r.far) dBm")
           line("sensor", "工位感知", r.active ? "运行中" : "已暂停")
@@ -195,17 +190,26 @@ extension Connected {
               }.foregroundStyle(tint).frame(minHeight: 34)
             }.contentShape(Rectangle())
           }.buttonStyle(Press()).disabled(blocked)
-          Text("保存设置和远程解锁时验证 Face ID。").font(.footnote).foregroundStyle(.secondary)
           if !paired && d.challenge != nil {
             if d.trustedPhone != nil {
-              Text("当前 Mac 信任的是另一部手机。请在 Mac 的通用设置中检查授权。").font(.footnote)
-            } else if let code = FaceApproval.fingerprint(d.id) {
-              DisclosureGroup("首次授权说明") {
-                Text("请在 Mac 的「通用 → iPhone 联动」确认这台手机。核对码 " + PhoneProof.code(code)).font(.footnote)
-              }
+              line("person.badge.key", "手机授权", FaceApproval.diagnosis(d.id))
+              Button("刷新授权",systemImage:"arrow.clockwise") { refresh() }
             } else {
-              Button("申请此 Mac 的访问权限", systemImage: "iphone") { m.authorize(d, request: nil) }
-                .disabled(blocked)
+              let code = FaceApproval.pendingCode(d)
+              let hasKey = FaceApproval.fingerprint(d.id) != nil
+              if let code {
+                LabeledContent("本次核对码") {
+                  Text(code).monospacedDigit().foregroundStyle(.primary)
+                }
+              }
+              Button {
+                m.authorize(d, request: nil)
+              } label: {
+                Label(m.authenticating ? "正在验证…" : (hasKey ? "重新申请访问" : "申请此 Mac 的访问权限"),
+                  systemImage: "faceid")
+                  .frame(maxWidth: .infinity, minHeight: 44)
+                  .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+              }.buttonStyle(Press()).foregroundStyle(tint).disabled(blocked)
             }
           }
         }.sheet(item: $securityEditor) { original in
@@ -223,8 +227,6 @@ extension Connected {
           Label("实时活动", systemImage: "capsule.tophalf.filled")
         }.disabled(
           !active && !d.recent)
-        Text("通过实时活动显示锁定和亮屏状态。NearDesk 同步时更新，数据过期会提示刷新。").font(.footnote)
-          .foregroundStyle(.secondary)
       }.slab()
       title("通知")
       VStack(alignment: .leading, spacing: 10) {
@@ -236,7 +238,6 @@ extension Connected {
           control("亮屏通知", "sun.max", w, Request.Kind.pushWake)
           control("熄屏通知", "moon", s, Request.Kind.pushSleep)
         }
-        Text("原生通知在 App 运行并同步时触发。Bark 由 Mac 独立发送。").font(.footnote).foregroundStyle(.secondary)
       }.slab()
       title("外观与交互")
       VStack(spacing: 14) {
@@ -269,6 +270,7 @@ extension Connected {
         Button("检查双向连接", systemImage: "arrow.left.arrow.right") { m.send(.check, to: d.id) }
           .disabled(blocked)
       }.slab()
+      AboutNearDesk(desk: d)
     }.labelStyle(PreferenceLabel(tint: tint)).font(.subheadline).animation(
       motion, value: m.pending?.id)
   }
@@ -332,7 +334,6 @@ struct WakeEditor: View {
       Picker("连续次数", selection: $count) {
         ForEach(1...3, id: \.self) { i in Text("\(i) 次").tag(i) }
       }.pickerStyle(.segmented)
-      Text("6 秒内连续达到阈值才亮屏。数值越接近 0，越不容易在路过时触发。").font(.footnote).foregroundStyle(.secondary)
       Button {
         commit(Int(level), count)
         dismiss()
@@ -340,5 +341,57 @@ struct WakeEditor: View {
         Text("应用到 Mac").frame(maxWidth: .infinity)
       }.buttonStyle(.borderedProminent).controlSize(.large)
     }.padding(24)
+  }
+}
+
+private struct AboutNearDesk: View {
+  let desk: Desk
+  @State private var open = false
+  private var version: String {
+    let info = Bundle.main.infoDictionary
+    return (info?["CFBundleShortVersionString"] as? String ?? "—")
+      + " (" + (info?["CFBundleVersion"] as? String ?? "—") + ")"
+  }
+  var body: some View {
+    Button { open = true } label: {
+      HStack {
+        Label("关于 NearDesk", systemImage: "info.circle")
+        Spacer()
+        Text(version).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+      }.contentShape(Rectangle()).slab()
+    }.buttonStyle(Press())
+      .sheet(isPresented: $open) {
+        NavigationStack {
+          List {
+            Section {
+              LabeledContent("NearDesk", value: version)
+              LabeledContent("C3 固件", value: desk.firmware.isEmpty ? "未报告" : desk.firmware)
+            }
+            Section("使用帮助") {
+              DisclosureGroup("首次授权与重新授权") {
+                Text("在 iPhone「设置 → Mac 安全」申请访问并验证 Face ID。在 Mac 的 NearDesk「通用 → iPhone 联动」核对最新核对码，一致后允许。")
+                Text("撤销后，点「重新申请访问」生成新码。如果 Mac 仍在等待，请先刷新，再用最新核对码确认。无需重新配对 C3。")
+                Text("授权不匹配时先刷新。确认需要更换授权后，在 Mac 撤销旧授权，再从这台 iPhone 发起申请。")
+              }
+              DisclosureGroup("Face ID 与解锁时段") {
+                Text("远程解锁和保存安全设置都需要验证 Face ID。登录凭据只保存在 Mac。解锁时段同时限制靠近自动解锁和远程解锁。")
+                Text("按北京时间执行。特殊日期优先于重复规则，法定工作日含调休补班，未知年份仅支持手动解锁。")
+              }
+              DisclosureGroup("亮屏与回座") {
+                Text("标准亮屏要求 6 秒内连续达到设定阈值。数值越接近 0，路过时越不容易触发。提前亮屏允许强信号或短时间多次靠近先点亮屏幕。")
+                if let r = desk.rules {
+                  Text("亮屏设置不改变解锁条件。确认回座仍需连续 \(max(3, r.hits)) 次达到 \(max(-62, r.near)) dBm。")
+                }
+              }
+              DisclosureGroup("实时活动与通知") {
+                Text("锁屏和灵动岛随 NearDesk 同步显示 Mac 锁定和亮屏状态，数据过期会提示刷新。")
+                Text("原生通知在 App 运行并同步时触发。Bark 由 Mac 独立发送。")
+              }
+            }
+          }.navigationTitle("关于 NearDesk").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { open = false } }
+        }
+      }
   }
 }

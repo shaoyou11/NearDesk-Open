@@ -41,8 +41,6 @@ struct SecurityEditor: View {
         Section {
           Toggle("靠近自动解锁", systemImage: "lock.open", isOn: $draft.enabled)
           Toggle("限制解锁时段", systemImage: "clock", isOn: $draft.restricted)
-        } footer: {
-          Text("时间限制同时适用于靠近自动解锁和 Face ID 远程解锁。登录凭据只保存在 Mac。")
         }
         if draft.restricted {
           Section("北京时间") {
@@ -104,8 +102,6 @@ struct SecurityEditor: View {
                 }.buttonStyle(.borderless).accessibilityLabel("移除 " + day)
               }
             }
-          } footer: {
-            Text("特殊日期优先于重复规则。法定工作日含调休补班，未知年份仅手动解锁。")
           }
         }
         if disabled || !ready {

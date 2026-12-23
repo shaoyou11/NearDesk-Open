@@ -38,6 +38,15 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   @Published var selected: UUID?
   @Published var pending: Request?
   @Published var result = ""
+  @Published var receipt: Request?
+  func confirmed(_ request: Request) {
+    finish("")
+    receipt = request
+    Task {
+      try? await Task.sleep(for: .seconds(1.8))
+      if receipt?.id == request.id { receipt = nil }
+    }
+  }
   @Published var native = UserDefaults.standard.bool(forKey: "notices")
   @Published private(set) var authenticating = false
   @Published var syncing = false
@@ -102,7 +111,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
               encoding: .utf8)
             finish(CommandLine.arguments.contains("-check-link") ? "" : "双向连接已确认")
           } else {
-            finish(d.name + " 已确认")
+            confirmed(r)
           }
         }
       }
@@ -153,7 +162,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
       defer { authenticating = false }
       do {
         guard let signed = try await FaceApproval.approve(source, request: request) else {
-          result = "请在 Mac 的「通用 → iPhone 联动」确认这台 iPhone。"
+          read()
           return
         }
         guard let current = desk, current.id == signed.target, current.recent,
@@ -164,6 +173,11 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
           return
         }
         transmit(signed)
+      } catch FaceApproval.Failure.storage {
+        result = "无法保存本机授权，未发送申请。请解锁 iPhone 后重试。"
+      } catch FaceApproval.Failure.changed where request == nil {
+        read()
+        result = "Mac 授权状态已变化，请刷新后重试。"
       } catch FaceApproval.Failure.changed {
         result = "请先检查这台 iPhone 的 Mac 访问权限"
       } catch {
@@ -173,6 +187,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   }
   private func transmit(_ r: Request) {
     let id = r.target
+    receipt = nil
     pending = r
     UserDefaults.standard.set(try? JSONEncoder().encode(r), forKey: "inFlight")
     Sync.put(r, "cmd." + id.uuidString)

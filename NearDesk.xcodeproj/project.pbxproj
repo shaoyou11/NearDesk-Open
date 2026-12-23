@@ -18,6 +18,7 @@
 		39F303E59C6DD41CB171CC3D /* Panel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43CD2D47F117033C62ABA65D /* Panel.swift */; };
 		3CA804C2A68C1B6354E39C40 /* DeskDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA44E0784EBD5E9D46D55720 /* DeskDock.swift */; };
 		3E125C335680510A0A036008 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DD6495C37E027CEB2BF7267 /* Model.swift */; };
+		48A06C3540F9ED994A2BABD0 /* DeskLens.metal in Sources */ = {isa = PBXBuildFile; fileRef = 340E0657ABEF33D9E3F9CBE5 /* DeskLens.metal */; };
 		4F06F70450251170A1E8D69A /* NearDesk.icns in Resources */ = {isa = PBXBuildFile; fileRef = 90846054DEB1CBF984CEE262 /* NearDesk.icns */; };
 		4FE99165264F86422B56B14D /* NearDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3115DFC78ED93A30AAACA4 /* NearDesk.swift */; };
 		56303D79DA44DCED22DCE610 /* SignalTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D2CA804F7C77049E90CB689 /* SignalTrace.swift */; };
@@ -85,6 +86,7 @@
 		2CAEB6EEA9323E825734D6EB /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		3011A652EE131A0AED49511E /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		3065ED28DBF78C85BAEDE760 /* UnlockSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockSettings.swift; sourceTree = "<group>"; };
+		340E0657ABEF33D9E3F9CBE5 /* DeskLens.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = DeskLens.metal; sourceTree = "<group>"; };
 		377B65B4C97EC43E8418EEFE /* ScreenNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenNotice.swift; sourceTree = "<group>"; };
 		41BED3A2BD0C24682285A36B /* Layout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Layout.swift; sourceTree = "<group>"; };
 		420011BDA9E486A88B4376F8 /* NearDeskMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NearDeskMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -179,6 +181,7 @@
 			children = (
 				79A1B788A1FB592CD9532660 /* Assets.xcassets */,
 				DA44E0784EBD5E9D46D55720 /* DeskDock.swift */,
+				340E0657ABEF33D9E3F9CBE5 /* DeskLens.metal */,
 				8BAC0676B1FBA7E7EB8637CC /* FaceApproval.swift */,
 				C7A14D33E5F8377ACDDC71B5 /* Hero.swift */,
 				C36A5CB18FD9E67A78ADDBD7 /* Info.plist */,
@@ -403,6 +406,7 @@
 				CAD5AE45D3270780B24122E3 /* AlertFeed.swift in Sources */,
 				347A63A78A69EEE6AFDF8600 /* Desk.swift in Sources */,
 				3CA804C2A68C1B6354E39C40 /* DeskDock.swift in Sources */,
+				48A06C3540F9ED994A2BABD0 /* DeskLens.metal in Sources */,
 				863ACC549A14BF47B727A0F6 /* FaceApproval.swift in Sources */,
 				B9B16E3F507A36EA13F4C8F7 /* Hero.swift in Sources */,
 				C9FBBBF3B8EA8263A8BBC1AE /* MacRelay.swift in Sources */,

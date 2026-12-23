@@ -3,6 +3,8 @@ import SwiftUI
 struct DockScroll: ViewModifier {
   let visible: Bool
   @Binding var folded: Bool
+  var pull: ((CGFloat, Bool) -> Void)?
+  var release: (() -> Void)?
   @State private var anchor: Int?
   @State private var dragging = false
   @Environment(\.accessibilityVoiceOverEnabled) private var spoken
@@ -12,9 +14,13 @@ struct DockScroll: ViewModifier {
         0,
         g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - g.containerSize.height
       )
-      return Int(min(limit, max(0, g.contentOffset.y + g.contentInsets.top)))
-    } action: { old, y in
-      guard visible, dragging, !spoken else { return }
+      return Int(min(limit, g.contentOffset.y + g.contentInsets.top))
+    } action: { previous, offset in
+      guard visible else { return }
+      if offset < 0 || previous < 0 { pull?(CGFloat(max(0, -offset)), dragging) }
+      guard dragging, !spoken else { return }
+      let old = max(0, previous)
+      let y = max(0, offset)
       let start = anchor ?? old
       if folded {
         anchor = max(start, old, y)
@@ -31,6 +37,7 @@ struct DockScroll: ViewModifier {
       }
     }
     .onScrollPhaseChange { _, phase in
+      if visible && dragging && phase != .interacting { release?() }
       dragging = phase == .interacting
       if !dragging { anchor = nil }
     }
@@ -46,7 +53,10 @@ struct DeskDock: View {
   @Binding var tab: Int
   @Binding var folded: Bool
   let tint: Color
-  @Namespace private var selection
+  @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.46, bounce: 0.10)))
+  private var drag: CGFloat?
+  @State private var barWidth: CGFloat = 348
+  @Environment(\.layoutDirection) private var direction
   @Environment(\.accessibilityReduceMotion) private var quiet
   @Environment(\.accessibilityReduceTransparency) private var solid
   @Environment(\.accessibilityVoiceOverEnabled) private var spoken
@@ -55,7 +65,10 @@ struct DeskDock: View {
   private var compact: Bool { folded && !spoken }
   private var spring: Animation? { quiet ? nil : .spring(duration: 0.38, bounce: 0.14) }
   var body: some View {
-    HStack(spacing: 0) {
+    let position = drag ?? CGFloat(tab)
+    let physical = direction == .rightToLeft ? 3 - position : position
+    let width = max(1, barWidth / CGFloat(titles.count))
+    return HStack(spacing: 0) {
       ForEach(titles.indices, id: \.self) { i in
         let selected = tab == i
         Button {
@@ -75,12 +88,6 @@ struct DeskDock: View {
             }
           }
           .frame(maxWidth: .infinity).frame(height: 52).contentShape(Capsule())
-          .background {
-            if selected && !compact {
-              Capsule().fill(.primary.opacity(0.08)).matchedGeometryEffect(
-                id: "lens", in: selection)
-            }
-          }
         }
         .buttonStyle(Press()).foregroundStyle(Color.primary).accessibilityLabel(
           compact ? "展开导航，当前为" + titles[i] : titles[i]
@@ -91,20 +98,90 @@ struct DeskDock: View {
         .allowsHitTesting(!compact || selected).accessibilityHidden(compact && !selected)
       }
     }
-    .foregroundStyle(Color.primary).padding(5)
+    .foregroundStyle(Color.primary)
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      barWidth = $0
+    }
+    .modifier(
+      DeskLens(
+        position: physical, press: drag == nil ? 0 : 1, width: width,
+        compact: compact, effects: !quiet && !solid)
+    )
+    .contentShape(Capsule())
+    .highPriorityGesture(
+      DragGesture(minimumDistance: 4, coordinateSpace: .local)
+        .updating($drag) { value, state, _ in
+          guard !compact, !spoken, !quiet,
+            abs(value.translation.width) > abs(value.translation.height)
+          else { return }
+          let rtl = direction == .rightToLeft
+          let origin =
+            (rtl ? barWidth - value.startLocation.x : value.startLocation.x) / width - 0.5
+          let start = abs(origin - CGFloat(tab)) < 0.5 ? CGFloat(tab) : origin
+          state = min(3, max(0, start + (rtl ? -1 : 1) * value.translation.width / width))
+        }.onEnded { value in
+          guard !compact, !spoken, abs(value.translation.width) > abs(value.translation.height)
+          else { return }
+          let x = direction == .rightToLeft ? barWidth - value.location.x : value.location.x
+          let destination = min(3, max(0, Int(x / width)))
+          if tab != destination {
+            tab = destination
+            replay += 1
+          }
+        }, including: compact || spoken ? .subviews : .all
+    )
+    .padding(5)
     .frame(maxWidth: compact ? 62 : 358)
     .background { if solid { Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground)) } }
     .modifier(DockMaterial())
     .frame(maxWidth: 358, alignment: .trailing)
     .animation(spring, value: compact)
-    .animation(spring, value: tab)
+    .animation(quiet ? nil : .smooth(duration: 0.52), value: tab)
+  }
+}
+
+private struct DeskLens: AnimatableModifier {
+  var position: CGFloat
+  var press: CGFloat
+  let width: CGFloat
+  let compact: Bool
+  let effects: Bool
+  var animatableData: AnimatablePair<CGFloat, CGFloat> {
+    get { .init(position, press) }
+    set {
+      position = newValue.first
+      press = newValue.second
+    }
+  }
+  func body(content: Content) -> some View {
+    let phase = min(3, max(0, position)) / 3
+    let travel = effects ? abs(sin(phase * 3 * .pi)) : 0
+    let lift = effects ? min(1, max(travel, press)) : 0
+    let lens = CGSize(width: width * (1 + 0.20 * travel), height: 52 + 4 * lift)
+    let center = CGPoint(x: (position + 0.5) * width, y: 26)
+    return
+      content
+      .layerEffect(
+        ShaderLibrary.deskLens(.float2(center), .float2(lens), .float(Float(lift))),
+        maxSampleOffset: CGSize(width: 10, height: 8), isEnabled: !compact && lift > 0.001
+      )
+      .background {
+        if !compact {
+          Capsule().fill(.primary.opacity(0.15 + 0.065 * Double(lift)))
+            .overlay { Capsule().strokeBorder(.white.opacity(0.58 * Double(lift)), lineWidth: 1) }
+            .frame(width: lens.width, height: lens.height).position(center)
+            .allowsHitTesting(false)
+        }
+      }
   }
 }
 
 private struct DockMaterial: ViewModifier {
   @ViewBuilder func body(content: Content) -> some View {
     if #available(iOS 26, *) {
-      content.glassEffect(.regular.interactive(), in: .capsule)
+      content.background { Capsule().fill(.clear).glassEffect(.regular, in: .capsule) }
     } else {
       content.background(.regularMaterial, in: Capsule()).shadow(
         color: .black.opacity(0.1), radius: 8)

@@ -75,11 +75,21 @@ struct Connected: View {
   let d: Desk
   @Binding var tab: Int
   @Binding var target: UUID?
+  @Environment(\.dynamicTypeSize) private var textSize
+  @State private var unlockHint: UUID?
   @State private var folded = false
   @State private var showSecurity = false
   @State var securityEditor: SecurityPlan?
   @State var filter = 0
   @State var refreshed = 0
+  @State private var pullDistance: CGFloat = 0
+  @State private var armed = false
+  @State private var feedback = RefreshPhase.idle
+  @State private var requestStamp: Date?
+  @State private var rotating = false
+  @State private var ripple = false
+  @State private var pulse = 0
+  private let threshold: CGFloat = 70
   @State var editing = false
   @State var disableLock = false
   @State var panel: Int?
@@ -90,9 +100,27 @@ struct Connected: View {
   @Environment(\.accessibilityReduceMotion) var quiet
   @Environment(\.colorScheme) var scheme
   var tint: Color { [sea, Color.indigo, .blue, .orange, .pink][min(4, max(0, accent))] }
-  var paired: Bool {
-    if let trusted = d.trustedPhone { return trusted == FaceApproval.fingerprint(d.id) }
-    return false
+  var paired: Bool { FaceApproval.matches(d) }
+  private var operation: Request? { m.pending ?? m.receipt }
+  private var inlineAction: Bool {
+    guard let op = operation, op.target == d.id, tab == 0 else { return false }
+    switch op.kind {
+    case .lock, .faceUnlock: return true
+    default: return false
+    }
+  }
+  private var operationText: String {
+    let done = m.receipt != nil
+    switch operation?.kind {
+    case .lock: return done ? "已锁定" : "正在锁定"
+    case .faceUnlock: return done ? "已解锁" : "正在解锁"
+    case .check: return done ? "连接正常" : "检查连接"
+    case .probe: return done ? "已更新" : "正在探测"
+    default: return done ? "Mac 已确认" : "等待 Mac 确认"
+    }
+  }
+  private var operationIcon: String {
+    m.receipt != nil ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath"
   }
   var blocked: Bool { m.authenticating || d.readOnly != false || !d.recent || m.pending != nil }
   var mac: Desk { m.displayed(d) }
@@ -106,11 +134,37 @@ struct Connected: View {
       })
   }
   var body: some View {
-    pages.confirmationDialog(
-      "锁定 " + d.name + "？本次不会靠近自动解锁。",
-      isPresented: lockPrompt, titleVisibility: .visible, presenting: target
-    ) { (id: UUID) in
-      Button("立即锁定", role: .destructive) { if !blocked && !d.secure { m.send(.lock, to: id) } }
+    pages.sheet(isPresented: lockPrompt) {
+      VStack(spacing: 16) {
+        HStack(spacing: 6) {
+          Text("锁定 " + d.name + "？").lineLimit(1).truncationMode(.middle)
+          Text("本次靠近不会自动解锁").foregroundStyle(.secondary).layoutPriority(1)
+        }
+        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+        .accessibilityElement(children: .combine)
+        HStack(spacing: 12) {
+          Button {
+            target = nil
+          } label: {
+            Text("取消").frame(maxWidth: .infinity, minHeight: 48)
+              .background(.secondary.opacity(0.12), in: Capsule())
+          }.keyboardShortcut(.cancelAction)
+          Button {
+            guard let id = target, id == d.id, !blocked, !d.secure else { return }
+            target = nil
+            m.send(.lock, to: id)
+          } label: {
+            Label("立即锁定", systemImage: "lock.fill")
+              .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
+              .background(navy, in: Capsule())
+          }.disabled(blocked || d.secure || target != d.id)
+        }.buttonStyle(Press()).font(.subheadline)
+      }
+      .padding(.horizontal, 20).padding(.top, 12)
+      .presentationDetents([.height(textSize.isAccessibilitySize ? 190 : 132)])
+      .presentationDragIndicator(.visible)
+      .onChange(of: d.id) { _, _ in target = nil }
+      .onChange(of: d.secure) { _, locked in if locked { target = nil } }
     }
   }
   var pages: some View {
@@ -124,7 +178,30 @@ struct Connected: View {
       DeskDock(tab: $tab, folded: $folded, tint: tint)
         .padding(.horizontal, 22).padding(.bottom, 8)
     }
-    .onChange(of: tab) { folded = false }
+    .overlay(alignment: .bottom) {
+      let hint = unlockHint != nil && tab == 0 && d.secure && operation == nil
+      if (operation != nil && !inlineAction) || hint {
+        let reason = d.rules?.allowed == false ? "当前不在解锁时段" : "请检查 Mac 解锁权限"
+        Label(hint ? reason : operationText, systemImage: hint ? "lock.fill" : operationIcon)
+          .font(.subheadline)
+          .padding(.horizontal, 16).padding(.vertical, 10).background(
+            .regularMaterial, in: Capsule()
+          )
+          .padding(.bottom, 84).allowsHitTesting(false)
+          .transition(.opacity.combined(with: .scale(scale: 0.96)))
+      }
+    }
+    .animation(motion, value: operation?.id)
+    .animation(motion, value: unlockHint != nil)
+    .task(id: unlockHint) {
+      guard let token = unlockHint else { return }
+      try? await Task.sleep(for: .seconds(2))
+      if unlockHint == token { unlockHint = nil }
+    }
+    .onChange(of: d.id) { _, _ in unlockHint = nil }
+    .onChange(of: d.phoneReady) { _, _ in unlockHint = nil }
+    .sensoryFeedback(.success, trigger: m.receipt?.id) { _, id in haptics && id != nil }
+    .onChange(of: tab) { folded = false; unlockHint = nil }
     .tint(tint)
     .sensoryFeedback(.selection, trigger: tab) { _, _ in haptics }
     .sensoryFeedback(.selection, trigger: filter) { _, _ in haptics }
@@ -135,7 +212,9 @@ struct Connected: View {
     .sensoryFeedback(.selection, trigger: active) { _, _ in haptics }
     .sensoryFeedback(.selection, trigger: m.pending?.id) { _, id in haptics && id != nil }
   }
-  func page<C: View>(_ title: String, _ index: Int, @ViewBuilder content: @escaping () -> C) -> some View {
+  func page<C: View>(_ title: String, _ index: Int, @ViewBuilder content: @escaping () -> C)
+    -> some View
+  {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
@@ -154,37 +233,41 @@ struct Connected: View {
               }
             }
             if index < 2 {
-              Button {
-                refresh()
-              } label: {
-                Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed).frame(
-                  width: 42, height: 42
-                ).background(.background, in: Circle())
-              }.accessibilityLabel("同步快照")
+              if index == 0 {
+                refreshControl
+              } else {
+                Button {
+                  refresh()
+                } label: {
+                  Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed)
+                    .frame(width: 42, height: 42).background(.background, in: Circle())
+                }.accessibilityLabel("同步快照")
+              }
             }
           }.frame(minHeight: 44)
-          if m.pending != nil {
-            HStack {
-              ProgressView()
-              Text("等待 Mac 确认").font(.subheadline)
-            }.slab(12)
-          }
           if !d.recent {
             Label("上次更新 " + china(d.stamp, "MM-dd HH:mm") + " · 等待同步", systemImage: "icloud.slash")
               .font(.footnote).foregroundStyle(.orange)
           }
           content()
         }.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 98)
-      }.background(scheme == .dark ? Color.black : mist).refreshable { refresh() }
-        .toolbar(.hidden, for: .tabBar)
-        .modifier(DockScroll(visible: tab == index, folded: $folded))
-        .task(id: showSecurity && tab == 3 && index == 3) {
-          guard showSecurity, tab == 3, index == 3 else { return }
-          await Task.yield()
-          guard !Task.isCancelled else { return }
-          withAnimation(motion) { proxy.scrollTo("security", anchor: .center) }
-          showSecurity = false
-        }
+          .offset(y: index == 0 ? -pullDistance : 0)
+      }.background(scheme == .dark ? Color.black : mist).modifier(
+        OtherRefresh(enabled: index != 0, refresh: refresh)
+      )
+      .toolbar(.hidden, for: .tabBar)
+      .modifier(
+        DockScroll(
+          visible: tab == index, folded: $folded,
+          pull: index == 0 ? trackPull : nil, release: index == 0 ? releasePull : nil)
+      )
+      .task(id: showSecurity && tab == 3 && index == 3) {
+        guard showSecurity, tab == 3, index == 3 else { return }
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        withAnimation(motion) { proxy.scrollTo("security", anchor: .center) }
+        showSecurity = false
+      }
     }
   }
   func refresh() {
@@ -198,9 +281,26 @@ struct Connected: View {
     Group {
       VStack(spacing: 16) {
         HStack(spacing: 13) {
-          Image(systemName: "macmini.fill").font(.system(size: 30, weight: .medium))
-            .foregroundStyle(tint).frame(width: 58, height: 58)
-            .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
+          Group {
+            if d.name.localizedCaseInsensitiveContains("mac mini") {
+              Image("Mini2024").renderingMode(.original).resizable().scaledToFit()
+                .frame(width: 74, height: 74)
+                .shadow(color: .black.opacity(0.14), radius: 2, y: 2)
+                .frame(width: 58, height: 58)
+                .accessibilityHidden(true)
+            } else {
+              Image(systemName: "macmini.fill").font(.system(size: 30, weight: .medium))
+                .foregroundStyle(tint).frame(width: 58, height: 58)
+                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
+            }
+          }
+            .overlay {
+              if !quiet {
+                Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
+                  .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
+                  .allowsHitTesting(false)
+              }
+            }
           VStack(alignment: .leading, spacing: 4) {
             Text(d.name).font(.title3.bold()).lineLimit(1)
             Text("更新于 " + china(d.stamp, "HH:mm:ss")).font(.caption.monospacedDigit())
@@ -232,23 +332,33 @@ struct Connected: View {
             } else if !paired {
               showSecurity = true
               tab = 3
+            } else if d.phoneReady != true || d.rules?.allowed == false {
+              unlockHint = UUID()
             } else {
               m.send(.faceUnlock, to: d.id)
             }
           } label: {
-            Label(
-              d.secure ? (paired ? "Face ID 解锁 Mac" : "设置 Face ID 解锁") : "锁定 Mac",
-              systemImage: d.secure ? "faceid" : "lock"
-            )
+            Group {
+              if inlineAction {
+                Label {
+                  Text(operationText)
+                } icon: {
+                  Image(systemName: operationIcon).symbolEffect(
+                    .rotate, isActive: m.pending != nil && !quiet)
+                }
+              } else {
+                Label(
+                  d.secure ? (paired ? "Face ID 解锁 Mac" : "检查 Face ID 授权") : "锁定 Mac",
+                  systemImage: d.secure ? "faceid" : "lock")
+              }
+            }
+            .contentTransition(.opacity).animation(motion, value: operationText)
             .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
             .background(scheme == .dark ? tint : navy, in: RoundedRectangle(cornerRadius: 16))
-          }.disabled(blocked || (d.secure && paired && d.phoneReady != true))
+          }.disabled(inlineAction || blocked)
         }.font(.subheadline.bold()).buttonStyle(Press())
-        if d.secure && paired && d.phoneReady != true {
-          Text(d.rules?.allowed == false ? "当前时段须在 Mac 输入密码" : "请检查 Mac 上的登录凭据和辅助功能权限")
-            .font(.footnote).foregroundStyle(.secondary)
-        }
       }.slab()
+      TodayCard(day: DeskDay(d))
       SignalPlot(d: d)
       HStack {
         Text("最近动态").font(.headline)
@@ -263,17 +373,17 @@ struct Connected: View {
           }
         }.font(.subheadline)
       }.padding(.horizontal, 3)
-      rows(Array(d.events.prefix(4)))
+      rows(DeskDay.summary(d.events), compact: true)
     }
   }
   func metric(_ icon: String, _ title: String) -> some View {
     Label(title, systemImage: icon).font(.subheadline.weight(.medium)).lineLimit(1)
       .minimumScaleFactor(0.8).frame(maxWidth: .infinity).contentTransition(.symbolEffect(.replace))
   }
-  func rows(_ list: [Moment]) -> some View {
+  func rows(_ list: [Moment], compact: Bool = false) -> some View {
     VStack(spacing: 0) {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
-      ForEach(list) { e in EventRow(event: e, last: list.last?.id == e.id) }
+      ForEach(list) { e in EventRow(event: e, last: list.last?.id == e.id, compact: compact) }
     }.padding(.horizontal, 6).slab(8)
   }
   var history: some View {
@@ -313,5 +423,115 @@ struct Connected: View {
         rows(groups[day] ?? [])
       }
     }
+  }
+}
+
+private struct OtherRefresh: ViewModifier {
+  let enabled: Bool
+  let refresh: @MainActor () -> Void
+  @ViewBuilder func body(content: Content) -> some View {
+    if enabled { content.refreshable { await refresh() } } else { content }
+  }
+}
+
+private enum RefreshPhase {
+  case idle, syncing, updated, unchanged, stale
+  var icon: String {
+    switch self {
+    case .idle, .syncing: "arrow.clockwise"
+    case .updated: "checkmark"
+    case .unchanged: "clock"
+    case .stale: "icloud.slash"
+    }
+  }
+  var label: String {
+    switch self {
+    case .idle: ""
+    case .syncing: "正在同步"
+    case .updated: "已更新"
+    case .unchanged: "暂无新数据"
+    case .stale: "快照已过期"
+    }
+  }
+}
+extension Connected {
+  private func trackPull(_ value: CGFloat, dragging: Bool) {
+    pullDistance = value
+    if value == 0 { armed = false }
+    if dragging && value >= threshold && !armed && requestStamp == nil {
+      armed = true
+      pulse += 1
+    }
+  }
+  private func releasePull() {
+    guard armed else { return }
+    if pullDistance >= threshold { beginRefresh() }
+    armed = false
+  }
+  private func beginRefresh() {
+    guard requestStamp == nil else { return }
+    requestStamp = d.stamp
+    feedback = .syncing
+    m.refresh()
+  }
+  private var refreshControl: some View {
+    Button {
+      refreshed += 1
+      beginRefresh()
+    } label: {
+      HStack(spacing: 6) {
+        if feedback != .idle {
+          Text(feedback.label).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+        }
+        Image(systemName: feedback.icon)
+          .contentTransition(quiet ? .identity : .symbolEffect(.replace))
+          .foregroundStyle(feedback == .updated ? Color.green : feedback == .stale ? .orange : tint)
+          .rotationEffect(
+            .degrees(
+              quiet
+                ? 0
+                : rotating ? 360 : feedback == .idle ? min(1, pullDistance / threshold) * 250 : 0)
+          )
+          .frame(width: 42, height: 42).background(.background, in: Circle())
+      }
+    }
+    .allowsHitTesting(requestStamp == nil)
+    .accessibilityLabel("同步快照").accessibilityValue(feedback.label)
+    .sensoryFeedback(.impact(weight: .light), trigger: pulse) { _, _ in haptics }
+    .onChange(of: d.id) { _, _ in resetRefresh() }
+    .onDisappear { resetRefresh() }
+    .task(id: requestStamp) {
+      guard let stamp = requestStamp else { return }
+      if !quiet {
+        withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
+          rotating = true
+        }
+      }
+      do {
+        for i in 0..<15 {
+          try await Task.sleep(for: .milliseconds(200))
+          if i >= 1, let snapshot = m.desk, snapshot.id == d.id, snapshot.stamp > stamp { break }
+        }
+        guard !Task.isCancelled, let latest = m.desk, latest.id == d.id else { return }
+        rotating = false
+        let updated = latest.stamp > stamp && latest.recent
+        withAnimation(motion) {
+          feedback = updated ? .updated : latest.recent ? .unchanged : .stale
+        }
+        if updated && !quiet {
+          withAnimation(.easeOut(duration: 0.65)) { ripple = true }
+        }
+        try await Task.sleep(for: .milliseconds(1250))
+        resetRefresh()
+      } catch {}
+    }
+  }
+  private func resetRefresh() {
+    rotating = false
+    ripple = false
+    requestStamp = nil
+    feedback = .idle
+    armed = false
+    pullDistance = 0
   }
 }
