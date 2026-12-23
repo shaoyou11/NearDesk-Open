@@ -384,6 +384,10 @@ private struct AboutNearDesk: View {
                   Text("亮屏设置不改变解锁条件。确认回座仍需连续 \(max(3, r.hits)) 次达到 \(max(-62, r.near)) dBm。")
                 }
               }
+              DisclosureGroup("Mac 运行状态与采样") {
+                Text("点按工位页面的 Mac 图标查看运行状态。Mac 约每 45 秒采样一次，iCloud 同步可能有延迟。")
+                Text("CPU 和网络速率取约 1 秒的采样值。上下行速率为有线与无线网卡的合计。PMU 温度是电源管理芯片传感器的平均值。系统热状态由 macOS 提供。")
+              }
               DisclosureGroup("实时活动与通知") {
                 Text("锁屏和灵动岛随 NearDesk 同步显示 Mac 锁定和亮屏状态，数据过期会提示刷新。")
                 Text("原生通知在 App 运行并同步时触发。Bark 由 Mac 独立发送。")

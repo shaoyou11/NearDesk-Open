@@ -81,6 +81,7 @@ struct Connected: View {
   @State private var showSecurity = false
   @State var securityEditor: SecurityPlan?
   @State var filter = 0
+  @State private var historyDay: String?
   @State var refreshed = 0
   @State private var pullDistance: CGFloat = 0
   @State private var armed = false
@@ -382,6 +383,7 @@ struct Connected: View {
         Spacer()
         Button {
           filter = 0
+          historyDay = nil
           tab = 2
         } label: {
           HStack(spacing: 4) {
@@ -404,8 +406,11 @@ struct Connected: View {
     }.padding(.horizontal, 6).slab(8)
   }
   var history: some View {
+    let dates = Set(d.events.map { SecurityPlan.key($0.date) }).sorted(by: >)
+    let selected = historyDay.flatMap { dates.contains($0) ? $0 : nil }
     let list = d.events.filter { e in
-      filter == 0
+      if let selected, SecurityPlan.key(e.date) != selected { return false }
+      return filter == 0
         || (e.icon.contains("lock.") && !e.icon.contains("clock")
           ? 1 : e.icon.contains("sun") || e.icon.contains("moon") ? 2 : 3) == filter
     }
@@ -430,8 +435,19 @@ struct Connected: View {
           }.buttonStyle(Press())
         }
         Spacer()
-        Text("\(list.count) 条").font(.caption).foregroundStyle(.secondary).contentTransition(
-          .numericText())
+        Menu {
+          Picker("选择日期", selection: $historyDay) {
+            Text("全部日期").tag(String?.none)
+            ForEach(dates, id: \.self) { day in
+              Text(day).tag(Optional(day))
+            }
+          }
+        } label: {
+          Label(selected.map { String($0.suffix(5)) } ?? "全部日期", systemImage: "calendar")
+            .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
+            .frame(minHeight: 42)
+        }.accessibilityValue("\(list.count) 条记录")
+          .onChange(of: d.id) { _, _ in historyDay = nil }
       }
       if list.isEmpty { ContentUnavailableView("暂无相关动态", systemImage: "clock") }
       ForEach(groups.keys.sorted { groups[$0]!.first!.date > groups[$1]!.first!.date }, id: \.self)
@@ -606,6 +622,9 @@ private struct MachineSheet: View {
           if let v = desk.vitals {
             HStack {
               Label(v.system, systemImage: "macmini")
+                .font(.subheadline.monospacedDigit()).foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 11).padding(.vertical, 7)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
               Spacer()
               Text(
                 (desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样 " : "历史快照 ")
@@ -654,8 +673,22 @@ private struct MachineSheet: View {
               metric(
                 "开机时长", "clock", "\(v.uptime/86400) 天 \(v.uptime/3600%24) 小时 \(v.uptime/60%60) 分")
             }.slab()
-            Text("约每 45 秒采样一次，同步可能有延迟。网络速率为采样时的上下行总速率。" + (v.pmu == nil ? "" : "PMU 温度取自电源管理芯片。"))
-              .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+            if let h = desk.hardware {
+              VStack(spacing: 9) {
+                VStack(alignment: .trailing, spacing: 1) {
+                  metric("显示器", "display", h.screen.isEmpty ? "未探测" : h.screen)
+                  if !h.resolution.isEmpty {
+                    Text(h.resolution).font(.caption).foregroundStyle(.secondary)
+                      .multilineTextAlignment(.trailing)
+                  }
+                }
+                Divider()
+                metric("TouchFish III", "keyboard", h.keyboard.isEmpty ? "未连接" : h.keyboard)
+                Divider()
+                metric("ESP32-C3", "cpu", (desk.connected ? "在线" : "离线")
+                  + (desk.firmware.isEmpty ? "" : " · v" + desk.firmware))
+              }.slab()
+            }
           } else {
             ContentUnavailableView(
               "暂无运行快照", systemImage: "macmini", description: Text("请确认 Mac 端已更新至 1.7.5 或更高版本并开启联动。")
