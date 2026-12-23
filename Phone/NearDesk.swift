@@ -166,7 +166,7 @@ struct Connected: View {
       Tab("设置", systemImage: "gearshape", value: 3) { page("设置", 3) { settings } }
     }
     .overlay(alignment: .bottom) {
-      DeskDock(tab: $tab, folded: $folded, tint: tint)
+      DeskDock(tab: $tab, folded: $folded)
         .padding(.horizontal, 22).padding(.bottom, 8)
     }
     .overlay(alignment: .bottom) {
@@ -406,7 +406,7 @@ struct Connected: View {
             Text("查看全部")
             Image(systemName: "chevron.right").font(.caption)
           }
-        }.font(.subheadline)
+        }.font(.subheadline).foregroundStyle(Journal.paper(0x217653, 0xB8F4CD))
       }.padding(.horizontal, 3)
       rows(DeskDay.summary(d.events), compact: true)
         .fullScreenCover(item:$selectedEvent) { e in
@@ -1056,18 +1056,22 @@ struct MachineSheet: View {
     }
   }
 
-  private func systemInfo(_ v: MacVitals) -> some View {
-    VStack(spacing: 12) {
-      LabeledContent { uptime(v.uptime) } label: { Label("开机时长", systemImage: "clock") }
-      if let h = desk.hardware {
-        if !h.screen.isEmpty, !h.resolution.isEmpty, h.resolution != "正在探测" {
-          LabeledContent {
-            Text(h.resolution).multilineTextAlignment(.trailing)
-          } label: { Label(h.screen, systemImage: "display") }
-        }
-      }
-    }.font(digits(.footnote)).padding(15)
-      .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19))
+  private func systemRow(_ icon: String, _ color: Color, _ title: String, _ value: Text) -> some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).font(.system(size: 17, weight: .medium))
+        .frame(width: 40, height: 40).background(color, in: RoundedRectangle(cornerRadius: 12))
+      Text(title).font(.subheadline)
+      Spacer(minLength: 6)
+      value.font(digits(.footnote)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+    }.accessibilityElement(children: .combine)
+  }
+  @ViewBuilder private func systemInfo(_ v: MacVitals) -> some View {
+    Divider()
+    systemRow("clock", Journal.sky, "开机时长", uptime(v.uptime))
+    if let h = desk.hardware, !h.screen.isEmpty, !h.resolution.isEmpty, h.resolution != "正在探测" {
+      Divider()
+      systemRow("display", Journal.lavender, h.screen, Text(h.resolution))
+    }
   }
   private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals, fallback: String = "mouse", mouseName: String? = nil) -> some View {
     let kind = charge?.type ?? fallback

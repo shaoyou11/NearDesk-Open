@@ -262,7 +262,7 @@ struct DeskDay {
         continue
       }
       result.append(event)
-      if result.count == 3 { break }
+      if result.count == 4 { break }
     }
     return result
   }

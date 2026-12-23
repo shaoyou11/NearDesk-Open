@@ -52,7 +52,6 @@ struct DockScroll: ViewModifier {
 struct DeskDock: View {
   @Binding var tab: Int
   @Binding var folded: Bool
-  let tint: Color
   @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.46, bounce: 0.10)))
   private var drag: CGFloat?
   @State private var barWidth: CGFloat = 348
@@ -80,7 +79,7 @@ struct DeskDock: View {
           }
         } label: {
           VStack(spacing: 3) {
-            DockMark(index: i, selected: selected, tint: tint, replay: replay)
+            DockMark(index: i, selected: selected, replay: replay)
               .frame(width: 24, height: 24)
             if !compact {
               Text(titles[i]).font(.caption2.weight(selected ? .bold : .medium))
@@ -89,7 +88,7 @@ struct DeskDock: View {
           }
           .frame(maxWidth: .infinity).frame(height: 52).contentShape(Capsule())
         }
-        .buttonStyle(Press()).foregroundStyle(Color.primary).accessibilityLabel(
+        .buttonStyle(Press()).foregroundStyle(Journal.ink).accessibilityLabel(
           compact ? "展开导航，当前为" + titles[i] : titles[i]
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -98,7 +97,7 @@ struct DeskDock: View {
         .allowsHitTesting(!compact || selected).accessibilityHidden(compact && !selected)
       }
     }
-    .foregroundStyle(Color.primary)
+    .foregroundStyle(Journal.ink)
     .onGeometryChange(for: CGFloat.self) {
       $0.size.width
     } action: {
@@ -169,7 +168,8 @@ private struct DeskLens: AnimatableModifier {
       )
       .background {
         if !compact {
-          Capsule().fill(.primary.opacity(0.15 + 0.065 * Double(lift)))
+          Capsule().fill(Journal.paper(0xD6F4C3, 0x22533D))
+            .overlay { Capsule().fill(Color.green.opacity(0.12 * Double(lift))) }
             .overlay { Capsule().strokeBorder(.white.opacity(0.58 * Double(lift)), lineWidth: 1) }
             .frame(width: lens.width, height: lens.height).position(center)
             .allowsHitTesting(false)
@@ -192,12 +192,9 @@ private struct DockMaterial: ViewModifier {
 private struct DockMark: View {
   let index: Int
   let selected: Bool
-  let tint: Color
   let replay: Int
   @Environment(\.accessibilityReduceMotion) private var quiet
-  @Environment(\.colorScheme) private var scheme
-  private var face: Color { scheme == .dark ? .black : .white }
-  private var accent: Color { selected ? tint : face }
+  private var ink: Color { selected ? Journal.paper(0x217653, 0xB8F4CD) : Journal.ink }
   var body: some View {
     let animate = selected && !quiet
     return mark.keyframeAnimator(
@@ -214,31 +211,30 @@ private struct DockMark: View {
     ZStack {
       switch index {
       case 0:
-        RoundedRectangle(cornerRadius: 5).frame(width: 23, height: 17)
-        Capsule().fill(face).frame(width: 9, height: 2).offset(x: -4)
-        Circle().fill(accent).frame(width: 4, height: 4).offset(x: 7)
+        RoundedRectangle(cornerRadius: 2).strokeBorder(lineWidth: 2.3)
+          .frame(width: 22, height: 15).offset(y: -2)
+        Capsule().frame(width: 4, height: 5).offset(y: 6)
+        Capsule().frame(width: 12, height: 2).offset(y: 8)
+        Circle().frame(width: 3, height: 3).offset(x: 6, y: 1)
           .symbolPulse(selected && !quiet, replay)
       case 1:
         ForEach(0..<4, id: \.self) { n in
-          RoundedRectangle(cornerRadius: 3).fill(n == 0 && selected ? tint : Color.primary)
+          RoundedRectangle(cornerRadius: 2.4).strokeBorder(lineWidth: 2)
             .frame(width: 9, height: 9).offset(x: n % 2 == 0 ? -5.5 : 5.5, y: n < 2 ? -5.5 : 5.5)
             .rotationEffect(.degrees(selected && !quiet ? 90 : 0))
             .animation(
               quiet ? nil : .snappy(duration: 0.32).delay(0.025 * Double(n)), value: selected)
         }
       case 2:
-        Circle().padding(1)
-        Capsule().fill(face).frame(width: 2, height: 7).offset(y: -3).rotationEffect(.degrees(-60))
-        Capsule().fill(accent).frame(width: 2.5, height: 9).offset(y: -4)
+        Circle().strokeBorder(lineWidth: 2).padding(1)
+        Capsule().frame(width: 2, height: 7).offset(y: -3).rotationEffect(.degrees(-60))
+        Capsule().frame(width: 2.5, height: 9).offset(y: -4)
           .rotationEffect(.degrees(selected ? 50 : quiet ? 50 : -310))
           .animation(quiet ? nil : .smooth(duration: 0.48), value: selected)
       default:
-        Image(systemName: "gearshape.fill").font(.system(size: 23, weight: .bold))
-        Circle().frame(width: 11, height: 11)
-        Capsule().fill(accent).frame(width: 2.5, height: 8).offset(y: -4).rotationEffect(
-          .degrees(46))
+        Image(systemName: "gearshape").font(.system(size: 21, weight: .medium))
       }
-    }
+    }.foregroundStyle(ink)
   }
 }
 extension View {

@@ -540,6 +540,7 @@ private struct DeviceJournal<Wake: View>: View {
   @State private var route: Route?
   @State private var selection: Reading?
   @State private var editingWake = false
+  @State private var showOther = false
   private enum Route: String, Identifiable {
     case chip, chipRow, signal, mac, screen, batteries
     var id: String { rawValue }
@@ -657,12 +658,26 @@ private struct DeviceJournal<Wake: View>: View {
       link(.batteries, "computermouse", orange, accessoryNames, "外设电量")
       link(.chipRow, "cpu", ice, "ESP32-C3", "设备详情")
       if let h = d.hardware {
-        DisclosureGroup {
-          row("keyboard", orange, "TouchFish III", h.keyboard)
-          row("macmini", green, "NearDesk", h.version)
-          if let r = d.rules { row("power", ice, "登录时启动", r.startup ? "已开启" : "已关闭") }
+        Button {
+          withAnimation(quiet ? nil : .snappy(duration: 0.28)) { showOther.toggle() }
         } label: {
-          Text("其他信息").font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44)
+          HStack(spacing: 12) {
+            Image(systemName: "info.circle").font(.system(size: 16, weight: .medium))
+              .foregroundStyle(ink).frame(width: 36, height: 36)
+              .background(green, in: RoundedRectangle(cornerRadius: 12))
+            Text("其他信息").font(.subheadline.weight(.medium))
+            Spacer()
+            Text(showOther ? "收起" : "展开").font(.footnote).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+              .foregroundStyle(.secondary).rotationEffect(.degrees(showOther ? 90 : 0))
+          }.frame(minHeight: 55).contentShape(Rectangle())
+        }.buttonStyle(Press())
+        if showOther {
+          VStack(spacing: 0) {
+            row("keyboard", orange, "TouchFish III", h.keyboard)
+            row("macmini", green, "NearDesk", h.version)
+            if let r = d.rules { row("power", ice, "登录时启动", r.startup ? "已开启" : "已关闭") }
+          }.transition(.opacity.combined(with: .offset(y: quiet ? 0 : -6)))
         }
       }
     }

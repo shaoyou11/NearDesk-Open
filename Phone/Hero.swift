@@ -128,11 +128,22 @@ struct EventRow: View {
   let event: Moment
   let last: Bool
   var compact = false
+  private var symbol: (String, Color) {
+    switch event.title {
+    case "已离开", "离开工位": return ("figure.walk.departure", Journal.orange)
+    case "在工位", "确认在座", "回到工位": return ("dot.radiowaves.left.and.right", Journal.sky)
+    default: break
+    }
+    switch event.icon {
+    case "moon.fill", "moon": return ("moon", Journal.lavender)
+    case "sun.max.fill", "sun.max": return ("sun.max", Journal.orange)
+    case "lock.fill", "lock": return ("lock", Journal.lavender)
+    case "lock.open.fill", "lock.open": return ("lock.open", Journal.mint)
+    default: return (event.icon, Journal.sky)
+    }
+  }
   var body: some View {
-
-    let code = event.icon
-    let fill = code.contains("sun") ? Journal.orange : code.contains("lock.open") ? Journal.mint :
-      code.contains("lock") ? Journal.lavender : code.contains("walk") ? Journal.orange : Journal.sky
+    let (code, fill) = symbol
     HStack(spacing: 12) {
       Image(systemName: code).font(.system(size: 15, weight: .medium))
         .frame(width: 36, height: 36).background(fill, in: RoundedRectangle(cornerRadius: 12))
