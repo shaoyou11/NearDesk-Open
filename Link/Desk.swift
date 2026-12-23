@@ -191,3 +191,78 @@ enum PhoneProof {
     return publicKey.isValidSignature(signature, for: message)
   }
 }
+
+struct DeskDay {
+  struct Span: Identifiable {
+    let start, end: Date
+    let seated: Bool
+    var id: Date { start }
+  }
+  let start, end: Date
+  var spans = [Span]()
+  var current: Date?
+  var lastAway: Span? { spans.last { !$0.seated && $0.end < end } }
+
+  static func summary(_ events: [Moment]) -> [Moment] {
+    var result = [Moment]()
+    for event in events {
+      if let previous = result.last, previous.title == event.title,
+        SecurityPlan.key(previous.date) == SecurityPlan.key(event.date)
+      {
+        continue
+      }
+      result.append(event)
+      if result.count == 3 { break }
+    }
+    return result
+  }
+
+  var total: TimeInterval {
+    spans.reduce(0) { $0 + ($1.seated ? $1.end.timeIntervalSince($1.start) : 0) }
+  }
+  static func duration(_ seconds: TimeInterval) -> String {
+    if seconds <= 0 { return "0 分钟" }
+    let minutes = Int(seconds / 60)
+    if minutes < 1 { return "不足 1 分钟" }
+    return minutes < 60 ? "\(minutes) 分钟" : "\(minutes/60) 小时 \(minutes%60) 分"
+  }
+  init(_ desk: Desk, on date: Date? = nil, now: Date = Date()) {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    let midnight = calendar.startOfDay(for: date ?? now)
+    let nextDay = calendar.date(byAdding: .day, value: 1, to: midnight)!
+    let cutoff = min(desk.stamp, now)
+    end = max(midnight, min(cutoff, nextDay))
+    var began: Date?
+    var seated = false
+    // Events are newest first. Keep the first confirmation until a real state change.
+    for event in desk.events.reversed() where event.date <= cutoff {
+      let next: Bool?
+      switch event.title {
+      case "在工位", "确认在座", "回到工位": next = true
+      case "已离开", "离开工位": next = false
+      case "已暂停", "C3 离线 · 自动暂停": next = nil
+      default: continue
+      }
+      if let began {
+        if next == seated { continue }
+        if min(end, event.date) > max(midnight, began) {
+          spans.append(Span(start: max(midnight, began), end: min(end, event.date), seated: seated))
+        }
+      }
+      began = next == nil ? nil : event.date
+      seated = next ?? false
+    }
+    if let began, desk.connected, desk.rules?.active != false,
+      (seated && desk.state == "在工位") || (!seated && desk.state == "已离开")
+    {
+      if end > max(began, midnight) {
+        spans.append(Span(start: max(began, midnight), end: end, seated: seated))
+      }
+      if seated && date == nil && desk.stamp >= midnight && (-5...150).contains(now.timeIntervalSince(desk.stamp)) {
+        current = max(midnight, began)
+      }
+    }
+    start = min(end, spans.first?.start ?? end, midnight.addingTimeInterval(8 * 3600))
+  }
+}

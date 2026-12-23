@@ -3,6 +3,21 @@ import Foundation
 
 @main enum LinkChecks {
   static func main() throws {
+    let midnight = ISO8601DateFormatter().date(from: "2026-12-23T00:00:00+08:00")!
+    func at(_ t: Double) -> Date { midnight.addingTimeInterval(t) }
+    func mark(_ t: Double, _ title: String) -> Moment { Moment(date: at(t), title: title, icon: "") }
+    var history = Desk()
+    history.stamp = at(600)
+    history.events = [mark(500,"在工位"), mark(300,"已暂停"), mark(250,"在工位"),
+                      mark(225,"在工位"), mark(200,"已离开"), mark(-300,"在工位")]
+    precondition(DeskDay(history, on: at(-1), now: at(600)).total == 300)
+    let today = DeskDay(history, now: at(600))
+    precondition(today.total == 375 && today.current == at(500))
+    history.events.insert(mark(590,"C3 离线 · 自动暂停"), at: 0)
+    history.connected = false
+    let offline = DeskDay(history, now: at(600))
+    precondition(offline.total == 365 && offline.current == nil)
+    precondition(DeskDay(history, now: at(86401)).total == 0)
     var desk = Desk()
     desk.readOnly = true
     desk.sampledAt = desk.stamp

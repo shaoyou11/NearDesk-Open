@@ -41,7 +41,8 @@ struct SignalPlot: View {
     }
   }
   var body: some View {
-    let top = d.stamp
+    let historical = !d.connected || !d.recent || d.signal == nil
+    let top = historical ? (points.last?.id ?? d.stamp) : d.stamp
     let level = d.rules?.level ?? -65
     let mark = nearest
     VStack(alignment: .leading, spacing: 8) {
@@ -49,7 +50,10 @@ struct SignalPlot: View {
         Text("蓝牙信号").font(.headline)
         Spacer()
         if let mark { Text(china(mark.id, "HH:mm:ss")).font(.caption).foregroundStyle(.secondary) }
-        Text((mark?.value ?? d.signal).map { "\($0)" } ?? "—").font(
+        if historical && mark == nil && !points.isEmpty {
+          Text("上次").font(.caption).foregroundStyle(.secondary)
+        }
+        Text((mark?.value ?? (historical ? points.last?.value : d.signal)).map { "\($0)" } ?? "—").font(
           .system(size: 24, weight: .bold, design: .rounded)
         ).monospacedDigit().contentTransition(.numericText())
           .animation(
@@ -57,7 +61,7 @@ struct SignalPlot: View {
         Text("dBm").font(.caption).foregroundStyle(.secondary)
       }
       if points.isEmpty {
-        Label("暂无最近一分钟的采样", systemImage: "waveform.path").font(.subheadline).foregroundStyle(
+        Label("暂无蓝牙采样", systemImage: "waveform.path").font(.subheadline).foregroundStyle(
           .secondary
         ).frame(height: 60)
       } else {
@@ -99,7 +103,8 @@ struct SignalPlot: View {
           .animation(
             quiet || expanded || cursor != nil ? nil : .easeInOut(duration: 0.3), value: top)
         HStack {
-          Text("最近 60 秒")
+          Text(historical ? "上段 · " + china(top, "MM-dd HH:mm:ss") : "最近 60 秒")
+            .minimumScaleFactor(0.8).lineLimit(1)
           Spacer()
           if let r = d.rules {
             if r.wake && !r.quick {
@@ -139,76 +144,11 @@ struct EventRow: View {
     }.overlay(alignment: .bottom) { if compact && !last { Divider().padding(.leading, 40) } }
   }
 }
-struct DeskDay {
-  struct Span: Identifiable {
-    let start, end: Date
-    let seated: Bool
-    var id: Date { start }
-  }
-  let start, end: Date
-  var spans = [Span]()
-  var current: Date?
-  var lastAway: Span? { spans.last { !$0.seated && $0.end < end } }
-
-  static func summary(_ events: [Moment]) -> [Moment] {
-    var result = [Moment]()
-    for event in events {
-      if let previous = result.last, previous.title == event.title,
-        SecurityPlan.key(previous.date) == SecurityPlan.key(event.date)
-      {
-        continue
-      }
-      result.append(event)
-      if result.count == 3 { break }
-    }
-    return result
-  }
-
-  init(_ desk: Desk, now: Date = Date()) {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-    let midnight = calendar.startOfDay(for: now)
-    end = max(midnight, min(desk.stamp, now))
-    var began: Date?
-    var seated = false
-    // Events are newest first. Keep the first confirmation until a real state change.
-    for event in desk.events.reversed() where event.date <= end {
-      let next: Bool?
-      switch event.title {
-      case "在工位", "确认在座", "回到工位": next = true
-      case "已离开", "离开工位": next = false
-      case "已暂停", "C3 离线 · 自动暂停": next = nil
-      default: continue
-      }
-      if let began {
-        if next == seated { continue }
-        if event.date > max(midnight, began) {
-          spans.append(Span(start: max(midnight, began), end: event.date, seated: seated))
-        }
-      }
-      began = next == nil ? nil : event.date
-      seated = next ?? false
-    }
-    if let began, desk.connected, desk.rules?.active != false,
-      (seated && desk.state == "在工位") || (!seated && desk.state == "已离开")
-    {
-      if end > max(began, midnight) {
-        spans.append(Span(start: max(began, midnight), end: end, seated: seated))
-      }
-      if seated && (-5...150).contains(now.timeIntervalSince(desk.stamp)) { current = began }
-    }
-    start = min(end, spans.first?.start ?? end, midnight.addingTimeInterval(8 * 3600))
-  }
-}
-
 struct TodayCard: View {
   let day: DeskDay
   @State private var details = false
   var duration: String {
-    guard let t = day.current else { return "—" }
-    let minutes = Int(day.end.timeIntervalSince(t) / 60)
-    if minutes < 1 { return "不足 1 分钟" }
-    return minutes < 60 ? "\(minutes) 分钟" : "\(minutes/60) 小时 \(minutes%60) 分"
+    DeskDay.duration(day.current.map { day.end.timeIntervalSince($0) } ?? day.total)
   }
   var body: some View {
     Button {
@@ -265,6 +205,7 @@ struct TodayCard: View {
         NavigationStack {
           List {
             Section {
+              LabeledContent("累计在座", value: DeskDay.duration(day.total))
               ForEach(day.spans.reversed()) { span in
                 LabeledContent(
                   span.seated ? "在座" : "离开",
@@ -280,7 +221,7 @@ struct TodayCard: View {
   }
   var elapsed: some View {
     HStack {
-      Text("本次在座").foregroundStyle(.secondary)
+      Text(day.current == nil ? "累计在座" : "本次在座").foregroundStyle(.secondary)
       Text(duration).foregroundStyle(sea)
     }
     .font(.subheadline).fixedSize()

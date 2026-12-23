@@ -419,7 +419,14 @@ struct Connected: View {
       if list.isEmpty { ContentUnavailableView("暂无相关动态", systemImage: "clock") }
       ForEach(groups.keys.sorted { groups[$0]!.first!.date > groups[$1]!.first!.date }, id: \.self)
       { day in
-        Text(day + "  ·  北京时间").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        if let date = groups[day]?.first?.date {
+          let total = DeskDay(d, on: date).total
+          HStack {
+            Text(day + " · 北京时间").foregroundStyle(.secondary)
+            Spacer()
+            Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(sea).monospacedDigit()
+          }.font(.caption.weight(.medium)).padding(.horizontal, 3)
+        }
         rows(groups[day] ?? [])
       }
     }

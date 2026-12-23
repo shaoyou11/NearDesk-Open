@@ -76,10 +76,46 @@
     private(set) var applyingTiming = false
     private var key: String { "desk." + desk.id.uuidString }
     private var cmd: String { "cmd." + desk.id.uuidString }
+    // One-time migration for an older snapshot that already lost its curve.
+    // Only the chart's timestamp and strength are retained, never the log text.
+    private func previousTrace() -> [Reading] {
+      guard let file = try? FileHandle(forReadingFrom: SignalTrace.file) else { return [] }
+      defer { try? file.close() }
+      guard let end = try? file.seekToEnd(),
+        (try? file.seek(toOffset: end - min(end, 32768))) != nil,
+        let bytes = try? file.read(upToCount: 32768) else { return [] }
+      let clock = DateFormatter()
+      clock.locale = Locale(identifier: "en_US_POSIX")
+      clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
+      clock.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+      var result = [Reading]()
+      for line in String(decoding: bytes, as: UTF8.self).split(separator: "\n").reversed() {
+        if line.contains("C3 断开") { break }
+        guard line.contains("新样本"), line.contains(" dBm"),
+          let raw = line.split(separator: " ").dropFirst(2).first,
+          let value = Int(raw), (-110 ... -1).contains(value),
+          let time = clock.date(from: String(line.prefix(23))) else { continue }
+        if let newest = result.first, newest.id.timeIntervalSince(time) > 60 { break }
+        if let last = result.last, last.id.timeIntervalSince(time) > 10 { break }
+        result.append(Reading(id: time, value: value))
+        if result.count == 61 { break }
+      }
+      return result.reversed()
+    }
     func start(_ app: MenuApp) {
       desk.id = UUID(uuidString: defaults.string(forKey: "linkID") ?? "") ?? UUID()
       defaults.set(desk.id.uuidString, forKey: "linkID")
       desk.name = defaults.string(forKey: "linkName") ?? Host.current().localizedName ?? "Mac"
+      var model = [CChar](repeating: 0, count: 64)
+      var size = model.count
+      if sysctlbyname("hw.model", &model, &size, nil, 0) == 0,
+        ["Mac16,10", "Mac16,11"].contains(String(cString: model)) {
+        var chip = [CChar](repeating: 0, count: 64)
+        size = chip.count
+        if sysctlbyname("machdep.cpu.brand_string", &chip, &size, nil, 0) == 0 {
+          desk.name = "Mac mini " + String(cString: chip).replacingOccurrences(of: "Apple ", with: "")
+        }
+      }
       desk.readOnly = false
       app.screenSleeping = CGDisplayIsAsleep(CGMainDisplayID()) != 0
       Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak app] _ in
@@ -211,6 +247,7 @@
           Sync.cloud.removeObject(forKey: key)
           Sync.cloud.removeObject(forKey: cmd)
           desk.events = []
+          desk.hardware = nil
         }
         return
       }
@@ -219,12 +256,19 @@
         since = Date()
         Sync.cloud.synchronize()
         let cached: Desk? = Sync.read(key)
+        if let cached, cached.id == desk.id {
+          desk.hardware = cached.hardware
+          if cached.hardware?.points.isEmpty == true && app.prefs.lastTrace.isEmpty {
+            desk.hardware?.points = previousTrace()
+          }
+        }
         let prior = cached?.id == desk.id ? (cached?.events ?? []) : []
         let boundary = prior.last?.date ?? Date.distantFuture
         let older = app.prefs.entries.compactMap { e -> Moment? in
           guard e.date < boundary else { return nil }
           let label: (String, String)
           switch e.text {
+          case "C3 连接中断": label = ("C3 离线 · 自动暂停", "sensor.tag.radiowaves.forward.fill")
           case "确认离开": label = ("离开工位", "figure.walk.departure")
           case "确认在座", "回到工位": label = (e.text, "figure.walk.arrival")
           case "已确认系统锁屏": label = ("Mac 已锁定", "lock.fill")
@@ -238,7 +282,7 @@
           }
           return Moment(id: e.id, date: e.date, title: label.0, icon: label.1)
         }
-        desk.events = Array((prior + older).prefix(40))
+        desk.events = Array((prior + older).prefix(400))
       }
       if desk.secure != locked() && waiting == nil { rotate() }
       if waiting == nil, let r: Request = Sync.read(cmd),
@@ -278,7 +322,7 @@
       desk.challenge = nonce
       func add(_ title: String, _ icon: String) {
         desk.events.insert(Moment(title: title, icon: icon), at: 0)
-        desk.events = Array(desk.events.prefix(40))
+        desk.events = Array(desk.events.prefix(400))
         dirty = true
       }
       let remoteLock: Bool
@@ -335,15 +379,17 @@
         waiting = nil
         dirty = true
       }
+      let signalPresent = connected && sample[1] == 1 && sample[3] < 5000 && sample[0] == 2
+        && (-110 ... -1).contains(sample[2])
       guard
-        dirty || desk.connected != connected || desk.grace != p.options.nearby
+        (desk.signal != nil) != signalPresent || dirty || desk.connected != connected || desk.grace != p.options.nearby
           || desk.delay != p.options.delay || desk.idle != p.options.idle
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
           || desk.firmware != p.firmware || desk.stamp.timeIntervalSinceNow < -45
       else { return }
       desk.rules = rules
-      let points = p.points.filter { $0.id.timeIntervalSinceNow >= -60 }.suffix(61).map {
+      let points = p.lastTrace.isEmpty ? (desk.hardware?.points ?? []) : p.lastTrace.suffix(61).map {
         Reading(id: $0.id, value: $0.value)
       }
       desk.hardware = Hardware(
@@ -359,7 +405,7 @@
       desk.connected = connected
       desk.state = p.state
       desk.signal =
-        connected && sample[3] < 5000 && sample[0] == 2 && (-110 ... -1).contains(sample[2])
+        signalPresent
         ? sample[2] : nil
       desk.sampledAt =
         desk.signal == nil ? nil : Date().addingTimeInterval(-Double(sample[3]) / 1000)

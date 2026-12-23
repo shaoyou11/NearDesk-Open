@@ -5,6 +5,7 @@ struct Detector {
   var home = false, away = false
   var lastGood = 0.0
   var lastCount = -1
+  var departureSamples: [(time: Double, level: Int)] = []
   var nearbyHits = [Double]()
   var deskHits = [Double]()
   var weakSince: Double?
@@ -93,6 +94,9 @@ struct Detector {
       deskHits.removeAll { now - $0 > 5 }
       if fresh && newHit && r < 0 {
         let stamp = now - Double(a[3]) / 1000
+        if r >= o.near { departureSamples.removeAll() }
+        departureSamples.append((stamp, r))
+        departureSamples.removeAll { stamp - $0.time > 16 }
         if r >= o.far { lastGood = stamp }
         if r >= max(-100, o.far - 9) { nearbyHits.append(stamp) }
         if r < o.far && weakSince == nil { weakSince = lastGood }
@@ -105,8 +109,19 @@ struct Detector {
         o.nearby > o.delay && weakSince != nil && nearbyHits.count >= 3 && deskHits.isEmpty
       let normalDeadline = lastGood + Double(o.delay)
       let nearbyDeadline = (weakSince ?? lastGood) + Double(o.nearby)
-      let deadline = grace ? nearbyDeadline : normalDeadline
+      var deadline = grace ? nearbyDeadline : normalDeadline
+      // Require a real near-to-weak transition followed by radio silence.
+      // Preserve longer user delays, nearby grace and the keyboard idle gate.
+      if !grace, o.delay <= 20, a[3] >= 6000, let first = departureSamples.first,
+        let last = departureSamples.last, first.level >= o.near,
+        last.level <= first.level - 10, last.time - first.time >= 4,
+        departureSamples.suffix(3).count == 3,
+        departureSamples.suffix(3).allSatisfy({ $0.level < o.far })
+      {
+        deadline = min(deadline, max(first.time + 12, last.time + 6))
+      }
       if now >= deadline && idle() >= Double(o.idle) {
+        departureSamples.removeAll()
         home = false
         away = true
         earlyRequest = nil

@@ -221,6 +221,7 @@ func brighten() -> Bool {
         self.detector.near = []
         self.detector.lastGood = ProcessInfo.processInfo.systemUptime
         self.detector.weakSince = nil
+        self.detector.departureSamples = []
         self.detector.nearbyHits = []
         self.detector.deskHits = []
       }

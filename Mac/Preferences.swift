@@ -42,6 +42,8 @@ final class Preferences: ObservableObject {
   var detail = "等待 C3"
   @Published var mode = -1
   var points = [SignalPoint]()
+  // Separate history for the phone. Never feed old readings into calibration.
+  var lastTrace = [SignalPoint]()
   @Published var startup = SMAppService.mainApp.status == .enabled
   @Published var startupMessage = ""
   @Published var testing = false
@@ -62,7 +64,13 @@ final class Preferences: ObservableObject {
     }
     if mode == 2, data[1] == 1, data[5] != counter, data[3] < 5000, (-110 ... -1).contains(data[2])
     {
-      points.append(SignalPoint(value: data[2]))
+      let point = SignalPoint(value: data[2])
+      points.append(point)
+      if let previous = lastTrace.last, point.id.timeIntervalSince(previous.id) > 10 {
+        lastTrace.removeAll()
+      }
+      lastTrace.removeAll { point.id.timeIntervalSince($0.id) > 60 }
+      lastTrace.append(point)
     }
     counter = data[5]
   }

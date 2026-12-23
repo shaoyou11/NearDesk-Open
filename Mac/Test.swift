@@ -141,6 +141,23 @@ import Foundation
         precondition(result == (t == deadline ? .lock : .none))
       }
     }
+    for scenario in ["leave", "idle", "radio", "return", "long", "flat"] {
+      var departing = Detector()
+      var options = Options()
+      options.nearbySeconds = 0
+      if scenario == "long" { options.delay = 45 }
+      departing.home = true
+      for t in 0...15 {
+        let levels = [-63, -79, -74, -69, -76, -81, -83, -82]
+        let returns = scenario == "return" && t >= 10
+        let level = returns ? -58 : scenario == "flat" ? -82 : levels[min(7,t)]
+        let result = departing.step(
+          [2, 1, level, returns ? 0 : max(0,t-7)*1000, scenario == "radio" && t >= 12 ? 12000 : 0,
+           returns ? t : min(t,7)], now: Double(t), idle: scenario == "idle" ? 1 : 60,
+          locked: false, options: options)
+        precondition(result == (scenario == "leave" && t == 13 ? .lock : .none))
+      }
+    }
     var missing = Detector()
     missing.home = true
     for t in 1...20 {
