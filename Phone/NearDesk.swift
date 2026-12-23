@@ -702,13 +702,25 @@ private struct MachineSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var quiet
   private func digits(_ style: Font.TextStyle) -> Font {
-    .system(style, design: .rounded).monospacedDigit()
+    .system(style).monospacedDigit()
   }
-  private func rate(_ bytes: Double?) -> String {
-    guard let bytes else { return "—" }
-    if bytes < 1000 { return "\(Int(bytes)) B/s" }
+  private func measure(_ value: String, _ unit: String) -> Text {
+    let suffix = Text(unit).font(.footnote).foregroundStyle(.secondary)
+    return Text("\(value)\u{2009}\(suffix)")
+  }
+  private func rate(_ bytes: Double?) -> Text {
+    guard let bytes else { return Text("—") }
+    if bytes < 1000 { return measure(String(Int(bytes)), "B/s") }
     return bytes < 1e6
-      ? String(format: "%.1f KB/s", bytes / 1e3) : String(format: "%.2f MB/s", bytes / 1e6)
+      ? measure(String(format: "%.1f", bytes / 1e3), "KB/s")
+      : measure(String(format: "%.2f", bytes / 1e6), "MB/s")
+  }
+  private func uptime(_ seconds: Int) -> Text {
+    let hours = measure(String(seconds / 3600 % 24), "时")
+    let minutes = measure(String(seconds / 60 % 60), "分")
+    if seconds < 86400 { return Text("\(hours) \(minutes)") }
+    let days = measure(String(seconds / 86400), "天")
+    return Text("\(days) \(hours) \(minutes)")
   }
   @Environment(\.dynamicTypeSize) private var size
   private var layout: AnyLayout {
@@ -750,13 +762,13 @@ private struct MachineSheet: View {
       }
     }.accessibilityElement(children: .combine)
   }
-  private func stat(_ icon: String, _ label: String, _ value: String) -> some View {
+  private func stat(_ icon: String, _ label: String, _ value: Text) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 5) {
-        Image(systemName: icon).foregroundStyle(.tint)
+        Image(systemName: icon).foregroundStyle(.tint).frame(width: 15)
         Text(label).foregroundStyle(.secondary)
       }.font(digits(.footnote))
-      Text(value).font(digits(.title3))
+      value.font(digits(.body))
         .lineLimit(1).minimumScaleFactor(0.72).contentTransition(.numericText())
     }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
   }
@@ -813,11 +825,8 @@ private struct MachineSheet: View {
         let state = [0: "正常", 1: "略高", 2: "较高", 3: "严重"][v.thermal] ?? "未知"
         stat(
           "thermometer.medium", v.pmu == nil ? "系统热状态" : "PMU · " + state,
-          v.pmu.map { String(format: "%.1f °C", $0) } ?? state)
-        stat(
-          "clock", "开机时长",
-          (v.uptime >= 86400 ? "\(v.uptime/86400) 天 " : "")
-            + "\(v.uptime/3600%24) 时 \(v.uptime/60%60) 分")
+          v.pmu.map { measure(String(format: "%.1f", $0), "°C") } ?? Text(state))
+        stat("clock", "开机时长", uptime(v.uptime))
       }
       if let h = desk.hardware, !h.screen.isEmpty, !h.resolution.isEmpty, h.resolution != "正在探测" {
         Divider()
@@ -831,10 +840,12 @@ private struct MachineSheet: View {
   }
   private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals, fallback: String = "mouse") -> some View {
     let kind = charge?.type ?? fallback
-    let candidates = (v.pairedModels ?? [:]).filter {
-      $0.key.hasPrefix(kind == "logitechKeyboard" ? "keyboard-" : "mouse-")
-    }
-    let model = charge?.model ?? (charge == nil && candidates.count == 1 ? candidates.values.first : nil)
+    let prefix = kind == "logitechKeyboard" ? "keyboard-" : "mouse-"
+    let paired = v.pairedModels ?? [:]
+    let names = Set(paired.filter { $0.key.hasPrefix(prefix) }.values).sorted()
+    let model = charge?.model ?? charge.flatMap { paired[$0.id] }
+      ?? (charge == nil && names.count == 1 ? names.first : nil)
+    let ambiguous = charge == nil && names.count > 1
     let name = model ?? ["mouse": "鼠标", "trackpad": "触控板", "audio": "耳机", "logitech": "罗技鼠标", "logitechKeyboard": "罗技键盘"][kind] ?? "外设"
     let icon = kind == "audio" ? "headphones" : "rectangle.and.hand.point.up.left"
     return HStack(spacing: 12) {
@@ -861,7 +872,11 @@ private struct MachineSheet: View {
       }.foregroundStyle(.tint).frame(width: 36, height: 36).accessibilityHidden(true)
         .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
       VStack(alignment: .leading, spacing: 3) {
-        Text(name).font(digits(.subheadline))
+        if ambiguous {
+          PairedModels(deskID: desk.id, prefix: prefix, names: names)
+        } else {
+          Text(name).font(.subheadline)
+        }
         if let charge, (charge.lastKnown ?? (v.sampled.timeIntervalSince(charge.sampled) > 10))
           || !desk.recent || charge.sampled.timeIntervalSinceNow < -150 {
           Text("上次 " + china(charge.sampled, "MM-dd HH:mm")).font(digits(.caption)).foregroundStyle(
@@ -875,9 +890,9 @@ private struct MachineSheet: View {
       } else if let mv = charge?.millivolts {
         Text(String(format: "%.2f V", Double(mv) / 1000)).font(digits(.subheadline))
       } else {
-        Text("暂无读数").font(.subheadline).foregroundStyle(.secondary)
+        Text("暂无读数").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
       }
-    }.accessibilityElement(children: .combine)
+    }.accessibilityElement(children: ambiguous ? .contain : .combine)
   }
   var body: some View {
     NavigationStack {
@@ -910,5 +925,37 @@ private struct MachineSheet: View {
         .navigationTitle("运行状态").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("完成") { dismiss() } }
     }
+  }
+}
+
+
+// A receiver can remember several devices. A display preference never assigns battery data.
+private struct PairedModels: View {
+  let names: [String]
+  @AppStorage private var preferred: String
+
+  init(deskID: UUID, prefix: String, names: [String]) {
+    self.names = names
+    _preferred = AppStorage(wrappedValue: "", "preferredModel." + deskID.uuidString + "." + prefix)
+  }
+
+  var body: some View {
+    let chosen = names.contains(preferred) ? preferred : ""
+    Menu {
+      Picker("常用型号", selection: Binding(get: { chosen }, set: { preferred = $0 })) {
+        Text("显示全部已配对型号").tag("")
+        ForEach(names, id: \.self) { Text($0).tag($0) }
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: 3) {
+        ForEach(chosen.isEmpty ? names : [chosen], id: \.self) { name in
+          Text(name).font(.subheadline).foregroundStyle(.primary)
+        }
+        HStack(spacing: 4) {
+          Text(chosen.isEmpty ? "已配对 · 选择常用型号" : "常用型号")
+          Image(systemName: "chevron.up.chevron.down")
+        }.font(.caption).foregroundStyle(.tint)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
   }
 }
