@@ -110,28 +110,45 @@ extension Connected {
       }.labelsHidden().pickerStyle(.menu).disabled(blocked).font(.subheadline)
     }
   }
+  private var themeNames: [String] { ["松绿", "靛紫", "海蓝", "暖橙", "玫瑰", "折尺"] }
   private func themeChoice(_ index: Int) -> some View {
     let color = themeColors[index]
     let chosen = index == accent
-    let name = ["松绿", "靛紫", "海蓝", "暖橙", "玫瑰", "折尺"][index]
-    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     return Button {
       withAnimation(motion) { accent = index }
     } label: {
-      HStack(spacing: 6) {
-        Circle().fill(color).frame(width: 18, height: 18)
-          .overlay {
-            if chosen {
-              Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-                .foregroundStyle(index == 5 && scheme == .dark ? Color.black : .white)
-            }
+      Circle().fill(color).frame(width: 27, height: 27)
+        .overlay {
+          if chosen {
+            Circle().stroke(color, lineWidth: 2).frame(width: 35, height: 35)
+            Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(index == 5 && scheme == .dark ? Color.black : .white)
           }
-        Text(name).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
-      }.frame(maxWidth: .infinity, minHeight: 44)
-        .background(index == 5 ? paper : color.opacity(chosen ? 0.12 : 0.055), in: shape)
-        .overlay(shape.strokeBorder(color.opacity(chosen ? 0.9 : 0.12), lineWidth: chosen ? 1.5 : 1))
-        .contentShape(shape)
-    }.buttonStyle(Press()).accessibilityAddTraits(chosen ? .isSelected : [])
+        }
+        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(Press()).accessibilityLabel(themeNames[index])
+      .accessibilityAddTraits(chosen ? .isSelected : [])
+  }
+  @ViewBuilder private var appearancePicker: some View {
+    if palette.fold {
+      HStack(spacing: 0) {
+        ForEach(0..<3, id: \.self) { i in
+          Button { withAnimation(motion) { appearance = i } } label: {
+            Text(["跟随系统", "浅色", "深色"][i]).font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
+              .foregroundStyle(appearance == i ? Color(red: 0.105, green: 0.132, blue: 0.091) : palette.ink)
+              .frame(maxWidth: .infinity, minHeight: 32)
+              .background(appearance == i ? palette.leaf : Color.clear, in: Capsule())
+              .contentShape(Rectangle())
+          }.buttonStyle(Press()).accessibilityAddTraits(appearance == i ? .isSelected : [])
+        }
+      }.padding(3).background(palette.ink.opacity(0.07), in: Capsule()).frame(maxWidth: 235)
+    } else {
+      Picker("外观", selection: $appearance) {
+        Text("跟随系统").tag(0)
+        Text("浅色").tag(1)
+        Text("深色").tag(2)
+      }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 235)
+    }
   }
   var settings: some View {
     Group {
@@ -191,6 +208,7 @@ extension Connected {
         }.slab()
           .sheet(isPresented: $editing) {
             WakeEditor(r: r) { level, count in m.send(.wakeRule(level, count), to: d.id) }
+              .presentationBackground(palette.fold ? paper : Color(uiColor: .systemBackground))
               .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
           }
         title("Mac 安全").id("security")
@@ -267,21 +285,20 @@ extension Connected {
         HStack {
           Label("外观", systemImage: "circle.lefthalf.filled")
           Spacer()
-          Picker("外观", selection: $appearance) {
-            Text("跟随系统").tag(0)
-            Text("浅色").tag(1)
-            Text("深色").tag(2)
-          }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 235)
+          appearancePicker
         }
-        Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "hand.tap") }
-        Divider()
-        Label("主题", systemImage: "paintpalette").frame(maxWidth: .infinity, alignment: .leading)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8),
-          count: textSize.isAccessibilitySize ? 2 : 3), spacing: 8) {
-          ForEach(themeColors.indices, id: \.self) { i in
-            themeChoice(i)
+        VStack(spacing: 4) {
+          HStack {
+            Label("主题", systemImage: "paintpalette")
+            Spacer()
+            Text(themeNames[min(5, max(0, accent))]).font(.subheadline).foregroundStyle(tint)
+          }
+          HStack(spacing: 0) {
+            ForEach(themeColors.indices, id: \.self) { i in themeChoice(i) }
           }
         }
+        Divider()
+        Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "hand.tap") }
       }.slab()
       VStack(spacing: 0) {
         Button { m.send(.check, to: d.id) } label: {
@@ -372,6 +389,7 @@ struct WakeEditor: View {
 }
 
 private struct AboutNearDesk: View {
+  @Environment(\.deskPalette) private var palette
   let desk: Desk
   @State private var open = false
   private var version: String {
@@ -394,7 +412,7 @@ private struct AboutNearDesk: View {
             Section {
               LabeledContent("NearDesk", value: version)
               LabeledContent("C3 固件", value: desk.firmware.isEmpty ? "未报告" : desk.firmware)
-            }
+            }.listRowBackground(palette.card)
             Section("使用帮助") {
               DisclosureGroup("首次授权与重新授权") {
                 Text("在 iPhone「设置 → Mac 安全」申请访问并验证 Face ID。在 Mac 的 NearDesk「通用 → iPhone 联动」核对最新核对码，一致后允许。")
@@ -419,8 +437,9 @@ private struct AboutNearDesk: View {
                 Text("锁屏和灵动岛随 NearDesk 同步显示 Mac 锁定和亮屏状态，数据过期会提示刷新。")
                 Text("原生通知在 App 运行并同步时触发。Bark 由 Mac 独立发送。")
               }
-            }
-          }.navigationTitle("关于 NearDesk").navigationBarTitleDisplayMode(.inline)
+            }.listRowBackground(palette.card)
+          }.scrollContentBackground(palette.fold ? .hidden : .automatic)
+            .background(palette.fold ? palette.paper : .clear).navigationTitle("关于 NearDesk").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { open = false } }
         }
       }

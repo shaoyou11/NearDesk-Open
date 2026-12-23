@@ -50,6 +50,7 @@ struct DockScroll: ViewModifier {
 }
 
 struct DeskDock: View {
+  @Environment(\.deskPalette) private var palette
   @Binding var tab: Int
   @Binding var folded: Bool
   let tint: Color
@@ -89,7 +90,7 @@ struct DeskDock: View {
           }
           .frame(maxWidth: .infinity).frame(height: 52).contentShape(Capsule())
         }
-        .buttonStyle(Press()).foregroundStyle(Color.primary).accessibilityLabel(
+        .buttonStyle(Press()).foregroundStyle(palette.text).accessibilityLabel(
           compact ? "展开导航，当前为" + titles[i] : titles[i]
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -98,7 +99,7 @@ struct DeskDock: View {
         .allowsHitTesting(!compact || selected).accessibilityHidden(compact && !selected)
       }
     }
-    .foregroundStyle(Color.primary)
+    .foregroundStyle(palette.text)
     .onGeometryChange(for: CGFloat.self) {
       $0.size.width
     } action: {
@@ -134,7 +135,7 @@ struct DeskDock: View {
     )
     .padding(5)
     .frame(maxWidth: compact ? 62 : 358)
-    .background { if solid { Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground)) } }
+    .background { if solid { Capsule().fill(palette.card) } }
     .modifier(DockMaterial())
     .frame(maxWidth: 358, alignment: .trailing)
     .animation(spring, value: compact)
@@ -179,8 +180,13 @@ private struct DeskLens: AnimatableModifier {
 }
 
 private struct DockMaterial: ViewModifier {
+  @Environment(\.deskPalette) private var palette
   @ViewBuilder func body(content: Content) -> some View {
-    if #available(iOS 26, *) {
+    if palette.fold {
+      content.background(palette.card.opacity(0.96), in: Capsule())
+        .overlay { Capsule().strokeBorder(palette.ink.opacity(0.12)).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.08), radius: 9, y: 3)
+    } else if #available(iOS 26, *) {
       content.background { Capsule().fill(.clear).glassEffect(.regular, in: .capsule) }
     } else {
       content.background(.regularMaterial, in: Capsule()).shadow(
@@ -190,13 +196,14 @@ private struct DockMaterial: ViewModifier {
 }
 
 private struct DockMark: View {
+  @Environment(\.deskPalette) private var palette
   let index: Int
   let selected: Bool
   let tint: Color
   let replay: Int
   @Environment(\.accessibilityReduceMotion) private var quiet
   @Environment(\.colorScheme) private var scheme
-  private var face: Color { scheme == .dark ? .black : .white }
+  private var face: Color { palette.fold ? palette.paper : scheme == .dark ? .black : .white }
   private var accent: Color { selected ? tint : face }
   var body: some View {
     let animate = selected && !quiet
@@ -220,7 +227,7 @@ private struct DockMark: View {
           .symbolPulse(selected && !quiet, replay)
       case 1:
         ForEach(0..<4, id: \.self) { n in
-          RoundedRectangle(cornerRadius: 3).fill(n == 0 && selected ? tint : Color.primary)
+          RoundedRectangle(cornerRadius: 3).fill(n == 0 && selected ? tint : palette.text)
             .frame(width: 9, height: 9).offset(x: n % 2 == 0 ? -5.5 : 5.5, y: n < 2 ? -5.5 : 5.5)
             .rotationEffect(.degrees(selected && !quiet ? 90 : 0))
             .animation(

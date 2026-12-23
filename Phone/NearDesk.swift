@@ -75,7 +75,7 @@ struct Connected: View {
   let d: Desk
   @Binding var tab: Int
   @Binding var target: UUID?
-  @Environment(\.dynamicTypeSize) var textSize
+  @Environment(\.dynamicTypeSize) private var textSize
   @State private var unlockHint: UUID?
   @State private var folded = false
   @State private var showSecurity = false
@@ -102,14 +102,10 @@ struct Connected: View {
   @AppStorage("haptics") var haptics = true
   @Environment(\.accessibilityReduceMotion) var quiet
   @Environment(\.colorScheme) var scheme
-  var themeColors: [Color] {
-    [sea, .indigo, .blue, .orange, .pink,
-     scheme == .dark ? Color(red: 0.80, green: 0.943, blue: 0.18) : Color(red: 0.29, green: 0.37, blue: 0.035)]
-  }
+  var palette: DeskPalette { DeskPalette(fold: accent == 5, dark: scheme == .dark) }
+  var themeColors: [Color] { [sea, .indigo, .blue, .orange, .pink, palette.moss] }
   var tint: Color { themeColors[min(5, max(0, accent))] }
-  var paper: Color {
-    scheme == .dark ? Color(red: 0.105, green: 0.132, blue: 0.091) : Color(red: 0.953, green: 0.949, blue: 0.907)
-  }
+  var paper: Color { palette.paper }
   private var pageBackground: Color { accent == 5 ? paper : scheme == .dark ? .black : mist }
   private var actionGradient: LinearGradient {
     let colors: [[Color]] = [
@@ -178,11 +174,12 @@ struct Connected: View {
           } label: {
             Label("立即锁定", systemImage: "lock.fill")
               .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
-              .background(navy, in: Capsule())
+              .background(palette.fold ? Color(red: 0.22, green: 0.3, blue: 0.03) : navy, in: Capsule())
           }.disabled(blocked || d.secure || target != d.id)
         }.buttonStyle(Press()).font(.subheadline)
       }
       .padding(.horizontal, 20).padding(.top, 12)
+      .presentationBackground(palette.fold ? paper : Color(uiColor: .systemBackground))
       .presentationDetents([.height(textSize.isAccessibilitySize ? 190 : 132)])
       .presentationDragIndicator(.visible)
       .onChange(of: d.id) { _, _ in target = nil }
@@ -225,6 +222,8 @@ struct Connected: View {
     .sensoryFeedback(.success, trigger: m.receipt?.id) { _, id in haptics && id != nil }
     .onChange(of: tab) { folded = false; unlockHint = nil }
     .tint(tint)
+    .environment(\.deskPalette, palette)
+    .foregroundStyle(palette.text)
     .sensoryFeedback(.selection, trigger: tab) { _, _ in haptics }
     .sensoryFeedback(.selection, trigger: filter) { _, _ in haptics }
     .sensoryFeedback(.impact(weight: .light), trigger: refreshed) { _, _ in haptics }
@@ -262,7 +261,7 @@ struct Connected: View {
                   refresh()
                 } label: {
                   Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed)
-                    .frame(width: 42, height: 42).background(.background, in: Circle())
+                    .frame(width: 42, height: 42).background(palette.fold ? palette.card : Color(uiColor: .systemBackground), in: Circle())
                 }.accessibilityLabel("同步快照")
               }
             }
@@ -321,7 +320,7 @@ struct Connected: View {
             }
               .overlay {
                 if !quiet {
-                  Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
+                  Circle().stroke((palette.fold ? tint : Color.blue).opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
                     .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
                     .allowsHitTesting(false)
                 }
@@ -491,7 +490,7 @@ struct Connected: View {
           HStack {
             Text(day + " · 北京时间").foregroundStyle(.secondary)
             Spacer()
-            Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(sea).monospacedDigit()
+            Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(palette.signal).monospacedDigit()
           }.font(.caption.weight(.medium)).padding(.horizontal, 3)
         }
         rows(groups[day] ?? [])
@@ -502,6 +501,7 @@ struct Connected: View {
 
 
 private struct HistoryCalendar: View {
+  @Environment(\.deskPalette) private var palette
   let days: Set<Date>
   let selected: String?
   let tint: Color
@@ -563,7 +563,7 @@ private struct HistoryCalendar: View {
             .contentShape(Rectangle())
         }
       }.font(.callout).buttonStyle(Press()).padding(12).frame(width: 316)
-        .presentationBackground(Color(.systemBackground))
+        .presentationBackground(palette.fold ? palette.paper : Color(.systemBackground))
         .presentationCompactAdaptation(.popover)
     }
   }
@@ -585,7 +585,7 @@ private struct HistoryCalendar: View {
     let available = days.contains(date)
     return Button { choose(key) } label: {
       Text(String(number)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        .foregroundStyle(active ? Color.white : available ? tint : Color.secondary.opacity(0.5))
+        .foregroundStyle(active ? (palette.fold && palette.dark ? Color.black : Color.white) : available ? tint : Color.secondary.opacity(0.5))
         .frame(maxWidth: .infinity).frame(height: 38)
         .background(Circle().fill(tint.opacity(active ? 1 : available ? 0.1 : 0)).padding(2))
         .contentShape(Rectangle())
@@ -666,7 +666,7 @@ extension Connected {
                 ? 0
                 : feedback == .idle ? min(1, pullDistance / threshold) * 250 : 0)
           )
-          .frame(width: 42, height: 42).background(.background, in: Circle())
+          .frame(width: 42, height: 42).background(palette.fold ? palette.card : Color(uiColor: .systemBackground), in: Circle())
       }
     }
     .allowsHitTesting(requestStamp == nil)

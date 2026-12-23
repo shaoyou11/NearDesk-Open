@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SecurityEditor: View {
+  @Environment(\.deskPalette) private var palette
   let original: SecurityPlan
   let ready: Bool
   let disabled: Bool
@@ -41,7 +42,7 @@ struct SecurityEditor: View {
         Section {
           Toggle("靠近自动解锁", systemImage: "lock.open", isOn: $draft.enabled)
           Toggle("限制解锁时段", systemImage: "clock", isOn: $draft.restricted)
-        }
+        }.listRowBackground(palette.card)
         if draft.restricted {
           Section("北京时间") {
             DatePicker("开始", selection: clock(\.start), displayedComponents: .hourAndMinute)
@@ -67,13 +68,13 @@ struct SecurityEditor: View {
                       .frame(maxWidth: .infinity, minHeight: 40)
                       .foregroundStyle(selected ? Color.white : Color.primary)
                       .background(
-                        selected ? Color.accentColor : Color.secondary.opacity(0.1), in: Circle())
+                        selected ? (palette.fold ? Color(red: 0.29, green: 0.37, blue: 0.035) : Color.accentColor) : Color.secondary.opacity(0.1), in: Circle())
                   }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
               }
               if draft.days.isEmpty { Text("请至少选择一天").foregroundStyle(.red) }
             }
-          }
+          }.listRowBackground(palette.card)
           Section {
             DatePicker("特殊日期", selection: $special, displayedComponents: .date)
             let key = SecurityPlan.key(special)
@@ -102,12 +103,14 @@ struct SecurityEditor: View {
                 }.buttonStyle(.borderless).accessibilityLabel("移除 " + day)
               }
             }
-          }
+          }.listRowBackground(palette.card)
         }
         if disabled || !ready {
           Text(!ready ? "需要 Mac 首次授权后才能保存。" : "Mac 状态有变化，请关闭后重新打开。").foregroundStyle(.secondary)
         }
       }
+      .scrollContentBackground(palette.fold ? .hidden : .automatic)
+      .background(palette.fold ? palette.paper : .clear)
       .environment(\.timeZone, zone).environment(\.locale, Locale(identifier: "zh_CN"))
       .navigationTitle("解锁设置").navigationBarTitleDisplayMode(.inline)
       .toolbar {
