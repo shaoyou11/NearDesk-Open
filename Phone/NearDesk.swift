@@ -83,6 +83,12 @@ struct Connected: View {
   @Namespace var settingsZoom
   @Namespace private var receiptZoom
   @State private var selectedEvent: Moment?
+  @State private var homeHeight: CGFloat = 0
+  @State private var historyTop: CGFloat = 0
+  // 62 pt dock, 8 pt bottom inset and 10 pt clearance.
+  private var fitsFive: Bool {
+    textSize <= .large && historyTop > 0 && homeHeight - historyTop >= 80 + 5 * EventRow.denseHeight
+  }
   @State private var arrived = false
   @State var securityEditor: SecurityPlan?
   @State var filter = 0
@@ -210,7 +216,7 @@ struct Connected: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           HStack {
-            Text(title).font(.system(size: 32, weight: .bold))
+            Text(title).font(.system(size: 28, weight: .bold))
             Spacer()
             if index == 0 && m.devices.count > 1 {
               Menu("切换设备") {
@@ -230,7 +236,7 @@ struct Connected: View {
                   refresh()
                 } label: {
                   Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed)
-                    .frame(width: 42, height: 42).background(Color.secondary.opacity(0.08), in: Circle())
+                    .refreshBadge()
                 }.accessibilityLabel("同步快照")
               }
           }.frame(minHeight: 44)
@@ -243,8 +249,14 @@ struct Connected: View {
             .opacity(quiet || tab == index ? 1 : 0)
             .offset(y: quiet || tab == index ? 0 : 14)
             .animation(quiet ? nil : .spring(duration: 0.36, bounce: 0.12), value: tab == index)
-        }.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 98)
+        }.padding(.horizontal, 18).padding(.top, 10)
+          .coordinateSpace(name: "deskContent")
+          .padding(.bottom, index == 0 ? 80 : 98)
           .offset(y: index == 0 ? -pullDistance : 0)
+      }.onGeometryChange(for: CGFloat.self) { g in
+        g.size.height
+      } action: { height in
+        if index == 0 { homeHeight = height }
       }.background(Color(uiColor: .systemBackground)).modifier(
         OtherRefresh(enabled: index != 0, refresh: refresh)
       )
@@ -367,7 +379,7 @@ struct Connected: View {
         VStack(alignment:.leading,spacing:4) {
           Text(d.name).font(.headline).lineLimit(1).minimumScaleFactor(0.72)
           Text(String(format:"%d:%02d",minutes/60,minutes%60))
-            .font(.system(size:49,weight:.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+            .font(.system(size:42,weight:.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
             .accessibilityLabel(DeskDay.duration(Double(minutes*60)))
             .contentTransition(.numericText()).animation(motion,value:minutes)
           Text(current.map { "连续在座 · " + china($0) + " 起" } ?? ("今日累计 · " + (d.recent ? d.state : "待同步")))
@@ -408,7 +420,10 @@ struct Connected: View {
           }
         }.font(.subheadline).foregroundStyle(Journal.paper(0x217653, 0xB8F4CD))
       }.padding(.horizontal, 3)
-      rows(DeskDay.summary(d.events), compact: true)
+      rows(DeskDay.summary(d.events, limit: fitsFive ? 5 : 4))
+        .onGeometryChange(for: CGFloat.self) { g in
+          g.frame(in: .named("deskContent")).minY
+        } action: { historyTop = $0 }
         .fullScreenCover(item:$selectedEvent) { e in
           JournalReceipt(d:d,event:e).journalZoom(e.id,receiptZoom,quiet).tint(tint)
         }
@@ -418,12 +433,12 @@ struct Connected: View {
     Label(title, systemImage: icon).font(.subheadline.weight(.medium)).lineLimit(1)
       .minimumScaleFactor(0.8).frame(maxWidth: .infinity).contentTransition(.symbolEffect(.replace))
   }
-  func rows(_ list: [Moment], compact: Bool = false) -> some View {
+  func rows(_ list: [Moment]) -> some View {
     VStack(spacing: 0) {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
       ForEach(list) { e in
         Button { selectedEvent = e } label: {
-          EventRow(event:e,last:list.last?.id == e.id,compact:compact)
+          EventRow(event:e,last:list.last?.id == e.id,compact:true, dense:list.count == 5)
         }.buttonStyle(Press()).matchedTransitionSource(id:e.id,in:receiptZoom)
       }
     }.padding(.horizontal, 3)
@@ -560,7 +575,7 @@ private struct JournalHistory: View {
             }.font(.subheadline.weight(.medium)).foregroundStyle(JournalDates.blue)
               .padding(.horizontal, 15).frame(minHeight: 34).background(.white.opacity(0.60), in: Capsule())
             Text(DeskDay.duration(DeskDay(d, on: focus).total))
-              .font(.title.bold()).lineLimit(1).minimumScaleFactor(0.52).monospacedDigit()
+              .font(.system(size: 25, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.52).monospacedDigit()
               .contentTransition(.numericText())
             Text(all ? china(focus, "M 月 d 日") + " · 累计在座" : "累计在座")
               .font(.footnote).foregroundStyle(JournalDates.blue)
@@ -661,7 +676,7 @@ private struct HistoryCalendar: View {
         HStack(spacing: 4) {
           VStack(alignment: .leading, spacing: 14) {
             Text(china(month, "M 月") + "累计在座").font(.subheadline)
-            Text(DeskDay.duration(total)).font(.title.bold()).monospacedDigit()
+            Text(DeskDay.duration(total)).font(.system(size: 25, weight: .semibold)).monospacedDigit()
               .minimumScaleFactor(0.5).lineLimit(1).contentTransition(.numericText())
             Text("\(dates.count) 天有记录").font(.footnote)
           }
@@ -767,7 +782,7 @@ struct JournalReceipt: View {
           .scaleEffect(appeared || quiet ? 1 : 0.77)
           .rotationEffect(.degrees(appeared || quiet ? 0 : -9))
           .accessibilityHidden(true)
-        Text(event.title).font(.title2.bold()).multilineTextAlignment(.center)
+        Text(event.title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
         Text(china(event.date, "M 月 d 日  ·  HH:mm:ss")).font(.callout.monospacedDigit())
       }.foregroundStyle(JournalDates.ink).padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 316)
@@ -810,6 +825,16 @@ private struct OtherRefresh: ViewModifier {
   let refresh: @MainActor () -> Void
   @ViewBuilder func body(content: Content) -> some View {
     if enabled { content.refreshable { refresh() } } else { content }
+  }
+}
+
+private extension View {
+  func refreshBadge(stale: Bool = false) -> some View {
+    self.font(.system(size: 18, weight: .semibold, design: .rounded))
+      .foregroundStyle(stale ? Journal.paper(0x953C0A, 0xFFD3B1) : Journal.paper(0x217653, 0xB8F4CD))
+      .frame(width: 40, height: 40)
+      .background(stale ? Journal.orange : Journal.mint, in: Circle())
+      .frame(width: 44, height: 44).contentShape(Circle())
   }
 }
 
@@ -870,14 +895,13 @@ extension Connected {
           }
         }
           .contentTransition(quiet ? .identity : .symbolEffect(.replace))
-          .foregroundStyle(feedback == .updated ? Color.green : feedback == .stale ? .orange : tint)
           .rotationEffect(
             .degrees(
               quiet
                 ? 0
                 : feedback == .idle ? min(1, pullDistance / threshold) * 250 : 0)
           )
-          .frame(width: 42, height: 42).background(Color.secondary.opacity(0.08), in: Circle())
+          .refreshBadge(stale: feedback == .stale)
       }
     }
     .allowsHitTesting(requestStamp == nil)
@@ -1038,7 +1062,7 @@ struct MachineSheet: View {
   private func tile(_ title: String, _ reading: Text, _ note: Text, _ color: Color) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(title).font(.subheadline.weight(.medium))
-      reading.font(digits(.title2)).lineLimit(1).minimumScaleFactor(0.72)
+      reading.font(digits(.title3)).lineLimit(1).minimumScaleFactor(0.72)
         .contentTransition(quiet ? .identity : .numericText())
       note.font(digits(.footnote)).opacity(0.85)
     }.padding(15).frame(maxWidth: .infinity, minHeight: 123, alignment: .leading)

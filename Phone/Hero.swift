@@ -128,6 +128,8 @@ struct EventRow: View {
   let event: Moment
   let last: Bool
   var compact = false
+  var dense = false
+  static let denseHeight: CGFloat = 49
   private var symbol: (String, Color) {
     switch event.title {
     case "已离开", "离开工位": return ("figure.walk.departure", Journal.orange)
@@ -150,7 +152,7 @@ struct EventRow: View {
       Text(event.title).font(.subheadline.weight(.medium))
       Spacer(minLength: 4)
       Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-    }.frame(minHeight: compact ? 53 : 55).contentShape(Rectangle())
+    }.frame(minHeight: dense ? Self.denseHeight : (compact ? 53 : 55)).contentShape(Rectangle())
       .overlay(alignment: .bottom) { if !last { Divider().padding(.leading, 48).opacity(0.55) } }
   }
 }
@@ -200,7 +202,7 @@ struct JournalSignal: View {
     Button { details = true } label: {
       VStack(alignment: .leading, spacing: 6) {
         Text("蓝牙信号").font(.subheadline.weight(.medium))
-        Text(value.map { "\($0) dBm" } ?? "暂无采样").font(.title3.weight(.medium))
+        Text(value.map { "\($0) dBm" } ?? "暂无采样").font(.system(.headline, design: .default, weight: .medium))
           .monospacedDigit().contentTransition(.numericText()).animation(quiet ? nil : .snappy, value: value)
         if !points.isEmpty {
           Canvas { ctx, size in
@@ -258,7 +260,7 @@ struct TodayCard: View {
     Button { details = true } label: {
       VStack(alignment:.leading,spacing:6) {
         Text("今日在座").font(.subheadline.weight(.medium))
-        Text(DeskDay.duration(day.total)).font(.title3.weight(.medium)).monospacedDigit()
+        Text(DeskDay.duration(day.total)).font(.system(.headline, design: .default, weight: .medium)).monospacedDigit()
           .lineLimit(1).minimumScaleFactor(0.68).contentTransition(.numericText())
         Text("离开 \(day.spans.filter { !$0.seated }.count) 次").font(.caption).foregroundStyle(.secondary)
         Spacer(minLength:12)

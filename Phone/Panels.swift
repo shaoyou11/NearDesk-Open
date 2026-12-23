@@ -267,7 +267,7 @@ extension Connected {
           Text(lock).font(.caption).foregroundStyle(.white)
         }.padding(.horizontal, 18).frame(width: 202, height: 40).background(.black, in: Capsule())
         TimelineView(.everyMinute) { context in
-          Text(china(context.date)).font(.system(size: 64)).monospacedDigit()
+          Text(china(context.date)).font(.system(size: 52)).monospacedDigit()
             .minimumScaleFactor(0.6).lineLimit(1)
         }
         HStack(spacing: 16) {
@@ -391,7 +391,7 @@ private struct SettingBanner: View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 19) {
         Text(title).font(.subheadline)
-        Text(value).font(.system(size: 31, weight: .bold)).lineLimit(1).minimumScaleFactor(0.54)
+        Text(value).font(.system(size: 25, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.54)
           .contentTransition(.numericText())
         Text(note).font(.footnote)
       }.frame(maxWidth: .infinity, alignment: .leading)
@@ -471,11 +471,11 @@ struct WakeEditor: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 19) {
       HStack {
-        Text("标准亮屏").font(.title2.bold())
+        Text("标准亮屏").font(.title3.weight(.semibold))
         Spacer()
         Button("取消") { dismiss() }
       }
-      Text("\(Int(level)) dBm").font(.system(size: 32, weight: .bold, design: .rounded))
+      Text("\(Int(level)) dBm").font(.system(size: 26, weight: .semibold, design: .rounded))
         .monospacedDigit().contentTransition(.numericText())
       Slider(value: $level, in: -85...Double(max(-62, r.near)), step: 1)
       HStack {
@@ -589,7 +589,7 @@ private struct DeviceJournal<Wake: View>: View {
     HStack(spacing: 4) {
       VStack(alignment: .leading, spacing: 15) {
         Text(label).font(.subheadline.weight(.medium))
-        Text(main).font(.title.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+        Text(main).font(.system(size: 25, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
           .contentTransition(quiet ? .identity : .numericText())
           .animation(quiet ? nil : .snappy(duration: 0.24), value: main)
         Text(caption).font(.footnote).opacity(0.8).padding(.top, 5)
@@ -779,7 +779,7 @@ private struct DeviceJournal<Wake: View>: View {
           VStack(spacing: 13) {
             Image(systemName: "display").font(.system(size: 48)).foregroundStyle(Color.indigo)
               .symbolEffect(.pulse, isActive: !quiet && m.pending?.target == d.id)
-            Text(h.screen).font(.title2.bold())
+            Text(h.screen).font(.title3.weight(.semibold))
             Text(!d.lit ? "屏幕已熄灭" : h.controls.isEmpty ? "点按探测，读取 DDC/CI 硬件参数。" : h.resolution)
               .font(.footnote).opacity(0.8)
           }.foregroundStyle(ink).padding(18).frame(maxWidth: .infinity, minHeight: 190)

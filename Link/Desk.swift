@@ -253,7 +253,7 @@ struct DeskDay {
   var current: Date?
   var lastAway: Span? { spans.last { !$0.seated && $0.end < end } }
 
-  static func summary(_ events: [Moment]) -> [Moment] {
+  static func summary(_ events: [Moment], limit: Int = 4) -> [Moment] {
     var result = [Moment]()
     for event in events {
       if let previous = result.last, previous.title == event.title,
@@ -262,7 +262,7 @@ struct DeskDay {
         continue
       }
       result.append(event)
-      if result.count == 4 { break }
+      if result.count >= limit { break }
     }
     return result
   }
