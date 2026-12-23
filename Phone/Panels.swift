@@ -110,6 +110,29 @@ extension Connected {
       }.labelsHidden().pickerStyle(.menu).disabled(blocked).font(.subheadline)
     }
   }
+  private func themeChoice(_ index: Int) -> some View {
+    let color = themeColors[index]
+    let chosen = index == accent
+    let name = ["松绿", "靛紫", "海蓝", "暖橙", "玫瑰", "折尺"][index]
+    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    return Button {
+      withAnimation(motion) { accent = index }
+    } label: {
+      HStack(spacing: 6) {
+        Circle().fill(color).frame(width: 18, height: 18)
+          .overlay {
+            if chosen {
+              Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                .foregroundStyle(index == 5 && scheme == .dark ? Color.black : .white)
+            }
+          }
+        Text(name).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+      }.frame(maxWidth: .infinity, minHeight: 44)
+        .background(index == 5 ? paper : color.opacity(chosen ? 0.12 : 0.055), in: shape)
+        .overlay(shape.strokeBorder(color.opacity(chosen ? 0.9 : 0.12), lineWidth: chosen ? 1.5 : 1))
+        .contentShape(shape)
+    }.buttonStyle(Press()).accessibilityAddTraits(chosen ? .isSelected : [])
+  }
   var settings: some View {
     Group {
       if let r = mac.rules {
@@ -250,27 +273,31 @@ extension Connected {
             Text("深色").tag(2)
           }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 235)
         }
-        HStack {
-          Label("主题色", systemImage: "paintpalette")
-          Spacer()
-          ForEach(0..<5) { i in
-            Button {
-              accent = i
-            } label: {
-              Circle().fill([sea, Color.indigo, .blue, .orange, .pink][i]).frame(
-                width: 30, height: 30
-              ).overlay {
-                if accent == i { Image(systemName: "checkmark").foregroundStyle(.white) }
-              }
-            }.accessibilityLabel(["松绿", "靛紫", "海蓝", "暖橙", "玫瑰"][i])
-          }
-        }
         Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "hand.tap") }
         Divider()
-        Button("检查双向连接", systemImage: "arrow.left.arrow.right") { m.send(.check, to: d.id) }
-          .disabled(blocked)
+        Label("主题", systemImage: "paintpalette").frame(maxWidth: .infinity, alignment: .leading)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8),
+          count: textSize.isAccessibilitySize ? 2 : 3), spacing: 8) {
+          ForEach(themeColors.indices, id: \.self) { i in
+            themeChoice(i)
+          }
+        }
       }.slab()
-      AboutNearDesk(desk: d)
+      VStack(spacing: 0) {
+        Button { m.send(.check, to: d.id) } label: {
+          HStack {
+            Label("检查双向连接", systemImage: "arrow.left.arrow.right")
+            Spacer()
+            if case .check? = m.pending?.kind {
+              Text("检查中…").font(.caption).foregroundStyle(.secondary)
+            } else {
+              Image(systemName: "arrow.up.right.circle").foregroundStyle(tint)
+            }
+          }.frame(minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(Press()).disabled(blocked)
+        Divider().padding(.leading, 31)
+        AboutNearDesk(desk: d)
+      }.font(.subheadline).padding(.horizontal, 16).slab(0)
     }.labelStyle(PreferenceLabel(tint: tint)).font(.subheadline).animation(
       motion, value: m.pending?.id)
   }
@@ -359,7 +386,7 @@ private struct AboutNearDesk: View {
         Spacer()
         Text(version).foregroundStyle(.secondary)
         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-      }.contentShape(Rectangle()).slab()
+      }.frame(minHeight: 52).contentShape(Rectangle())
     }.buttonStyle(Press())
       .sheet(isPresented: $open) {
         NavigationStack {
