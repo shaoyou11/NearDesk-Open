@@ -314,9 +314,9 @@ struct Connected: View {
           .matchedTransitionSource(id: d.id, in: machineZoom)
           .sheet(isPresented: $showMachine) {
             if quiet {
-              MachineSheet(desk: d)
+              MachineSheet(desk: d).tint(tint)
             } else {
-              MachineSheet(desk: d).navigationTransition(.zoom(sourceID: d.id, in: machineZoom))
+              MachineSheet(desk: d).tint(tint).navigationTransition(.zoom(sourceID: d.id, in: machineZoom))
             }
           }
           VStack(alignment: .leading, spacing: 4) {
@@ -598,7 +598,7 @@ private struct MachineSheet: View {
         Circle().stroke(Color.secondary.opacity(0.14), lineWidth: 10)
         if let ratio, ratio > 0 {
           Circle().trim(from: 0, to: min(1, ratio))
-            .stroke(Color.blue, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+            .stroke(.tint, style: StrokeStyle(lineWidth: 10, lineCap: .round))
             .rotationEffect(.degrees(-90))
             .animation(quiet ? nil : .easeInOut(duration: 0.36), value: ratio)
         }
@@ -700,7 +700,7 @@ private struct MachineSheet: View {
         LabeledContent {
           Text(h.resolution).multilineTextAlignment(.trailing)
         } label: {
-          Label(h.screen, systemImage: "display")
+          Label { Text(h.screen) } icon: { Image(systemName: "display").foregroundStyle(.tint) }
         }.font(.footnote)
       }
     }.slab(18)
@@ -724,9 +724,7 @@ private struct MachineSheet: View {
       Spacer()
       if let level = charge?.percent {
         Text("\(level)%").monospacedDigit()
-        ProgressView(value: Double(level), total: 100).frame(width: 74).tint(
-          level <= 20 ? Color.orange : Color.accentColor
-        ).accessibilityHidden(true)
+        ProgressView(value: Double(level), total: 100).frame(width: 74).accessibilityHidden(true)
       } else if let mv = charge?.millivolts {
         Text(String(format: "%.2f V", Double(mv) / 1000)).monospacedDigit()
       } else {
