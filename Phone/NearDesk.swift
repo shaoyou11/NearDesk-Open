@@ -93,6 +93,8 @@ struct Connected: View {
   @State var editing = false
   @State var disableLock = false
   @State var panel: Int?
+  @State private var showMachine = false
+  @Namespace private var machineZoom
   @Namespace var selector
   @AppStorage("accent") var accent = 0
   @AppStorage("appearance") var appearance = 0
@@ -281,26 +283,41 @@ struct Connected: View {
     Group {
       VStack(spacing: 16) {
         HStack(spacing: 13) {
-          Group {
-            if d.name.localizedCaseInsensitiveContains("mac mini") {
-              Image("Mini2024").renderingMode(.original).resizable().scaledToFit()
-                .frame(width: 74, height: 74)
-                .shadow(color: .black.opacity(0.14), radius: 2, y: 2)
-                .frame(width: 58, height: 58)
-                .accessibilityHidden(true)
-            } else {
-              Image(systemName: "macmini.fill").font(.system(size: 30, weight: .medium))
-                .foregroundStyle(tint).frame(width: 58, height: 58)
-                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
-            }
-          }
-            .overlay {
-              if !quiet {
-                Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
-                  .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
-                  .allowsHitTesting(false)
+          Button {
+            showMachine = true
+          } label: {
+            Group {
+              if d.name.localizedCaseInsensitiveContains("mac mini") {
+                Image("Mini2024").renderingMode(.original).resizable().scaledToFit()
+                  .frame(width: 74, height: 74)
+                  .shadow(color: .black.opacity(0.14), radius: 2, y: 2)
+                  .frame(width: 58, height: 58)
+                  .accessibilityHidden(true)
+              } else {
+                Image(systemName: "macmini.fill").font(.system(size: 30, weight: .medium))
+                  .foregroundStyle(tint).frame(width: 58, height: 58)
+                  .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
               }
             }
+              .overlay {
+                if !quiet {
+                  Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
+                    .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
+                    .allowsHitTesting(false)
+                }
+              }
+          }
+          .buttonStyle(Press())
+          .accessibilityLabel("查看 " + d.name + " 运行状态")
+          .sensoryFeedback(.selection, trigger: showMachine) { _, opened in haptics && opened }
+          .matchedTransitionSource(id: d.id, in: machineZoom)
+          .sheet(isPresented: $showMachine) {
+            if quiet {
+              MachineSheet(desk: d)
+            } else {
+              MachineSheet(desk: d).navigationTransition(.zoom(sourceID: d.id, in: machineZoom))
+            }
+          }
           VStack(alignment: .leading, spacing: 4) {
             Text(d.name).font(.title3.bold()).lineLimit(1)
             Text("更新于 " + china(d.stamp, "HH:mm:ss")).font(.caption.monospacedDigit())
@@ -540,5 +557,114 @@ extension Connected {
     feedback = .idle
     armed = false
     pullDistance = 0
+  }
+}
+
+private struct MachineSheet: View {
+  let desk: Desk
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var quiet
+  private func rate(_ bytes: Double?) -> String {
+    guard let bytes else { return "—" }
+    if bytes < 1000 { return "\(Int(bytes)) B/s" }
+    return bytes < 1e6
+      ? String(format: "%.1f KB/s", bytes / 1e3) : String(format: "%.2f MB/s", bytes / 1e6)
+  }
+  private func gauge(_ label: String, _ value: Double?, _ color: Color) -> some View {
+    VStack(spacing: 9) {
+      ZStack {
+        Circle().stroke(color.opacity(0.12), lineWidth: 8)
+        Circle().trim(from: 0, to: min(1, max(0, (value ?? 0) / 100)))
+          .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+          .animation(quiet ? nil : .easeOut(duration: 0.42), value: value)
+        Text(value.map { "\(Int($0.rounded()))%" } ?? "—")
+          .font(.system(.title3, design: .rounded).monospacedDigit())
+          .contentTransition(.numericText()).minimumScaleFactor(0.65).lineLimit(1)
+      }.frame(maxWidth: 94).aspectRatio(1, contentMode: .fit).padding(5)
+      Text(label).font(.subheadline)
+    }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+  }
+  private func metric(_ name: String, _ icon: String, _ value: String) -> some View {
+    LabeledContent {
+      Text(value).monospacedDigit()
+    } label: {
+      Label(name, systemImage: icon)
+    }.font(.subheadline).padding(.vertical, 4)
+  }
+  private func speed(_ label: String, _ icon: String, _ bytes: Double?) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Label(label, systemImage: icon).font(.caption).foregroundStyle(.secondary)
+      Text(rate(bytes)).font(.system(.title3, design: .rounded).monospacedDigit())
+        .lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          if let v = desk.vitals {
+            HStack {
+              Label(v.system, systemImage: "macmini")
+              Spacer()
+              Text(
+                (desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样 " : "历史快照 ")
+                  + china(v.sampled, "MM-dd HH:mm:ss"))
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+            VStack(spacing: 14) {
+              HStack {
+                gauge("CPU", v.cpu, .blue)
+                gauge("GPU", v.gpu, .indigo)
+                gauge(
+                  "内存", v.memoryUsed.map { 100 * Double($0) / Double(max(1, v.memoryTotal)) }, sea)
+              }
+              Divider()
+              metric("处理器", "cpu", "\(v.cores) 核")
+              if let used = v.memoryUsed {
+                metric(
+                  "内存占用", "memorychip",
+                  String(
+                    format: "%.1f / %.0f GB", Double(used) / 1_073_741_824,
+                    Double(v.memoryTotal) / 1_073_741_824))
+              }
+              if let free = v.available, let total = v.capacity, total > 0 {
+                VStack(spacing: 6) {
+                  metric(
+                    "磁盘可用", "internaldrive",
+                    ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " / "
+                      + ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
+                  ProgressView(value: min(1, max(0, Double(free) / Double(total)))).tint(sea)
+                }
+              }
+            }.slab()
+            HStack(spacing: 18) {
+              speed("网络下载", "arrow.down.circle", v.incoming)
+              Divider()
+              speed("网络上传", "arrow.up.circle", v.outgoing)
+            }.slab()
+            VStack(spacing: 9) {
+              if let degrees = v.pmu {
+                metric("PMU 温度", "thermometer.medium", String(format: "%.1f °C", degrees))
+                Divider()
+              }
+              metric(
+                "系统热状态", "waveform.path.ecg",
+                [0: "正常", 1: "略高", 2: "较高", 3: "严重"][v.thermal] ?? "未知")
+              Divider()
+              metric(
+                "开机时长", "clock", "\(v.uptime/86400) 天 \(v.uptime/3600%24) 小时 \(v.uptime/60%60) 分")
+            }.slab()
+            Text("约每 45 秒采样一次，同步可能有延迟。网络速率为采样时的上下行总速率。" + (v.pmu == nil ? "" : "PMU 温度取自电源管理芯片。"))
+              .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+          } else {
+            ContentUnavailableView(
+              "暂无运行快照", systemImage: "macmini", description: Text("请确认 Mac 端已更新至 1.7.5 或更高版本并开启联动。")
+            )
+          }
+        }.padding()
+      }.background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(desk.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("完成") { dismiss() } }
+    }
   }
 }

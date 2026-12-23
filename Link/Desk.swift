@@ -54,7 +54,22 @@ struct SecurityPlan: Codable, Equatable, Identifiable {
     return String(format: "%04d-%02d-%02d", v.year!, v.month!, v.day!)
   }
 }
+struct MacVitals: Codable {
+  let sampled: Date
+  let cpu, gpu: Double?
+  let cores: Int
+  let memoryUsed: UInt64?
+  let memoryTotal: UInt64
+  let available, capacity: Int64?
+  let incoming, outgoing: Double?
+  let pmu: Double?
+  let thermal: Int
+  let uptime: Int
+  let system: String
+}
+
 struct Desk: Codable, Identifiable {
+  var vitals: MacVitals?
   var id = UUID(), stamp = Date(), name = "Mac mini"
   var secure = false, lit = true, state = "在工位", firmware = ""
   var signal: Int?, connected = true, grace = 120, bark = true, ready = true

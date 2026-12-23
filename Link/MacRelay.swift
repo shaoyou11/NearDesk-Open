@@ -1,5 +1,6 @@
 #if os(macOS)
   import SwiftUI
+  import IOKit
 
   struct PhoneToggle: View {
     @AppStorage("phoneLink") var active = false
@@ -55,6 +56,19 @@
     static let shared = MacRelay()
     private let defaults = UserDefaults.standard
     private var desk = Desk()
+    private var sampling = false
+    private var latestVitals: MacVitals?
+    private func updateVitals() {
+      guard !sampling, latestVitals.map({ $0.sampled.timeIntervalSinceNow < -43 }) ?? true else { return }
+      sampling = true
+      DispatchQueue.global(qos: .utility).async {
+        let snapshot = SystemSampler.snapshot()
+        DispatchQueue.main.async {
+          self.sampling = false
+          if self.defaults.bool(forKey: "phoneLink") { self.latestVitals = snapshot }
+        }
+      }
+    }
     private var trusted: Data? {
       guard let key = defaults.data(forKey: "phonePublicKey"), key.count == 65 else { return nil }
       return key
@@ -254,9 +268,12 @@
           Sync.cloud.removeObject(forKey: cmd)
           desk.events = []
           desk.hardware = nil
+          desk.vitals = nil
+          latestVitals = nil
         }
         return
       }
+      updateVitals()
       let first = since == nil
       if first {
         since = Date()
@@ -388,12 +405,13 @@
       let signalPresent = connected && sample[1] == 1 && sample[3] < 5000 && sample[0] == 2
         && (-110 ... -1).contains(sample[2])
       guard
-        (desk.signal != nil) != signalPresent || dirty || desk.connected != connected || desk.grace != p.options.nearby
+        desk.vitals?.sampled != latestVitals?.sampled || (desk.signal != nil) != signalPresent || dirty || desk.connected != connected || desk.grace != p.options.nearby
           || desk.delay != p.options.delay || desk.idle != p.options.idle
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
           || desk.firmware != p.firmware || desk.stamp.timeIntervalSinceNow < -45
       else { return }
+      desk.vitals = latestVitals
       desk.rules = rules
       let points = p.lastTrace.isEmpty ? (desk.hardware?.points ?? []) : p.lastTrace.suffix(61).map {
         Reading(id: $0.id, value: $0.value)
@@ -431,4 +449,124 @@
       defaults.set(AXIsProcessTrusted(), forKey: "linkAX")
     }
   }
+
+private func pmuTemperature() -> Double? {
+  guard let io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY) else { return nil }
+  defer { dlclose(io) }
+  guard let create = dlsym(io,"IOHIDEventSystemClientCreate"),
+        let match = dlsym(io,"IOHIDEventSystemClientSetMatching"),
+        let list = dlsym(io,"IOHIDEventSystemClientCopyServices"),
+        let prop = dlsym(io,"IOHIDServiceClientCopyProperty"),
+        let copy = dlsym(io,"IOHIDServiceClientCopyEvent"),
+        let read = dlsym(io,"IOHIDEventGetFloatValue") else { return nil }
+  typealias Client = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
+  typealias Match = @convention(c) (CFTypeRef,CFDictionary) -> Void
+  typealias List = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
+  typealias Prop = @convention(c) (CFTypeRef,CFString) -> Unmanaged<CFTypeRef>?
+  typealias Event = @convention(c) (CFTypeRef,Int32,Int32,Int32) -> Unmanaged<CFTypeRef>?
+  typealias Read = @convention(c) (CFTypeRef,Int32) -> Double
+  guard let client = unsafeBitCast(create,to:Client.self)(nil)?.takeRetainedValue() else { return nil }
+  unsafeBitCast(match,to:Match.self)(client,["PrimaryUsagePage":0xff00,"PrimaryUsage":5] as CFDictionary)
+  guard let services = unsafeBitCast(list,to:List.self)(client)?.takeRetainedValue() else { return nil }
+  var values = [Double]()
+  for item in services as NSArray {
+    let service = item as AnyObject
+    guard let name = unsafeBitCast(prop,to:Prop.self)(service,"Product" as CFString)?.takeRetainedValue() as? String,
+      name.hasPrefix("PMU tdie") || name.hasPrefix("PMU2 tdie"),
+      let event = unsafeBitCast(copy,to:Event.self)(service,15,0,0)?.takeRetainedValue() else { continue }
+    let value = unsafeBitCast(read,to:Read.self)(event,15 << 16)
+    if (1...125).contains(value) { values.append(value) }
+  }
+  return values.isEmpty ? nil : values.reduce(0,+) / Double(values.count)
+}
+
+private enum SystemSampler {
+  private static func ticks() -> [UInt32]? {
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var load = host_cpu_load_info()
+    var n = mach_msg_type_number_t(MemoryLayout.size(ofValue: load)/4)
+    let result = withUnsafeMutablePointer(to: &load) { ptr in
+      ptr.withMemoryRebound(to: integer_t.self, capacity: Int(n)) {
+        host_statistics(host, HOST_CPU_LOAD_INFO, $0, &n)
+      }
+    }
+    guard result == KERN_SUCCESS else { return nil }
+    return [load.cpu_ticks.0,load.cpu_ticks.1,load.cpu_ticks.2,load.cpu_ticks.3]
+  }
+
+  private static func memory() -> UInt64? {
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var vm = vm_statistics64()
+    var n = mach_msg_type_number_t(MemoryLayout.size(ofValue: vm)/4)
+    let result = withUnsafeMutablePointer(to: &vm) { ptr in
+      ptr.withMemoryRebound(to: integer_t.self, capacity: Int(n)) {
+        host_statistics64(host, HOST_VM_INFO64, $0, &n)
+      }
+    }
+    guard result == KERN_SUCCESS else { return nil }
+    let pages = Int64(vm.internal_page_count) + Int64(vm.wire_count)
+      + Int64(vm.compressor_page_count) - Int64(vm.purgeable_count)
+    return UInt64(max(0,pages)) * UInt64(vm_kernel_page_size)
+  }
+
+  private static func traffic() -> [String:(UInt32,UInt32)] {
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&head) == 0 else { return [:] }
+    defer { freeifaddrs(head) }
+    var result = [String:(UInt32,UInt32)]()
+    var cursor = head
+    while let node = cursor?.pointee {
+      cursor = node.ifa_next
+      guard node.ifa_addr?.pointee.sa_family == UInt8(AF_LINK),
+        node.ifa_flags & UInt32(IFF_RUNNING) != 0,
+        let data = node.ifa_data?.assumingMemoryBound(to: if_data.self).pointee else { continue }
+      let name = String(cString:node.ifa_name)
+      if name.hasPrefix("en") { result[name] = (data.ifi_ibytes, data.ifi_obytes) }
+    }
+    return result
+  }
+
+  private static func gpu() -> Double? {
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
+    guard service != 0 else { return nil }
+    defer { IOObjectRelease(service) }
+    guard let stats = IORegistryEntryCreateCFProperty(service,"PerformanceStatistics" as CFString,nil,0)?.takeRetainedValue() as? [String:Any],
+      let percent = stats["Device Utilization %"] as? NSNumber,
+      (0...100).contains(percent.doubleValue) else { return nil }
+    return percent.doubleValue
+  }
+
+  static func snapshot() -> MacVitals {
+    let system = ProcessInfo.processInfo
+    let start = system.systemUptime
+    let before = ticks()
+    let interfaces = traffic()
+    Thread.sleep(forTimeInterval: 1)
+    let interval = max(1,system.systemUptime-start)
+    var cpu: Double?
+    if let before, let after = ticks() {
+      let delta = zip(after,before).map { Double($0 &- $1) }
+      let total = delta.reduce(0,+)
+      if total > 0 { cpu = 100 * (1 - delta[2]/total) }
+    }
+    var down = 0.0, up = 0.0, found = false
+    for (name,b) in traffic() {
+      guard let a = interfaces[name] else { continue }
+      found = true
+      down += Double(b.0 &- a.0)/interval
+      up += Double(b.1 &- a.1)/interval
+    }
+    let disk = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(
+      forKeys: [.volumeAvailableCapacityForImportantUsageKey,.volumeTotalCapacityKey])
+    let os = system.operatingSystemVersion
+    return MacVitals(sampled:Date(),cpu:cpu,gpu:gpu(),cores:system.activeProcessorCount,
+      memoryUsed:memory(),memoryTotal:system.physicalMemory,
+      available:disk?.volumeAvailableCapacityForImportantUsage,capacity:disk?.volumeTotalCapacity.map(Int64.init),
+      incoming:found ? down : nil,outgoing:found ? up : nil,pmu:pmuTemperature(),
+      thermal:system.thermalState.rawValue,uptime:Int(system.systemUptime),
+      system:"macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")
+  }
+}
 #endif

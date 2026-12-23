@@ -26,6 +26,12 @@ import Foundation
     let snapshot = try JSONDecoder().decode(Desk.self, from: encoded)
     precondition(snapshot.events == desk.events && snapshot.id == desk.id && snapshot.recent)
     precondition(snapshot.readOnly == true && snapshot.sampledAt == desk.stamp)
+    precondition(snapshot.vitals == nil)
+    desk.vitals = MacVitals(sampled: desk.stamp, cpu: 20, gpu: nil, cores: 10,
+      memoryUsed: 1234, memoryTotal: 8192, available: nil, capacity: nil, incoming: 0,
+      outgoing: 125, pmu: nil, thermal: 0, uptime: 3600, system: "macOS")
+    let metrics = try JSONDecoder().decode(Desk.self, from: JSONEncoder().encode(desk)).vitals
+    precondition(metrics?.cpu == 20 && metrics?.gpu == nil && metrics?.outgoing == 125)
     desk.stamp = Date().addingTimeInterval(-151)
     precondition(!desk.recent)
     var request = Request(target: desk.id, kind: .lock)
