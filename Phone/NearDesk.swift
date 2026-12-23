@@ -592,6 +592,25 @@ private struct MachineSheet: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
       : AnyLayout(HStackLayout(spacing: 16))
   }
+  private func dial(_ title: String, _ value: String, _ ratio: Double?, unit: String? = nil) -> some View {
+    VStack(spacing: 10) {
+      ZStack {
+        Circle().stroke(Color.secondary.opacity(0.14), lineWidth: 10)
+        if let ratio, ratio > 0 {
+          Circle().trim(from: 0, to: min(1, ratio))
+            .stroke(Color.blue, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .animation(quiet ? nil : .easeInOut(duration: 0.36), value: ratio)
+        }
+        VStack(spacing: 1) {
+          Text(value).font(.system(.title3, design: .rounded).monospacedDigit())
+            .contentTransition(.numericText())
+          if let unit { Text(unit).font(.subheadline).foregroundStyle(.secondary) }
+        }.lineLimit(1).minimumScaleFactor(0.5).padding(9)
+      }.frame(maxWidth: 92).aspectRatio(1, contentMode: .fit).padding(6)
+      Text(title).font(.subheadline).foregroundStyle(.secondary)
+    }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+  }
   private func bar(_ icon: String, _ title: String, _ value: String, _ fraction: Double?)
     -> some View
   {
@@ -628,6 +647,7 @@ private struct MachineSheet: View {
         }
         VStack(alignment: .leading, spacing: 5) {
           Text(desk.name).font(.headline)
+          Text("\(v.cores) 核 · \(v.memoryTotal / 1_073_741_824) GB 内存").font(.caption).foregroundStyle(.secondary)
           Text(v.system).font(.subheadline.monospacedDigit()).foregroundStyle(.tint)
         }
         Spacer(minLength: 0)
@@ -641,19 +661,14 @@ private struct MachineSheet: View {
         }.font(.caption.monospacedDigit())
       }
       Divider()
-      bar(
-        "cpu", "CPU · \(v.cores) 核", v.cpu.map { String(format: "%.0f%%", $0) } ?? "—",
-        v.cpu.map { $0 / 100 })
-      bar(
-        "square.3.layers.3d", "GPU", v.gpu.map { String(format: "%.0f%%", $0) } ?? "—",
-        v.gpu.map { $0 / 100 })
-      if let used = v.memoryUsed, v.memoryTotal > 0 {
-        bar(
-          "memorychip", "内存 · " + String(format: "%.0f%%", 100 * Double(used) / Double(v.memoryTotal)),
-          String(
-            format: "%.1f / %.0f GB", Double(used) / 1_073_741_824,
-            Double(v.memoryTotal) / 1_073_741_824), Double(used) / Double(v.memoryTotal))
+      layout {
+        dial("CPU", v.cpu.map { String(format: "%.0f%%", $0) } ?? "—", v.cpu.map { $0 / 100 })
+        dial("内存", v.memoryUsed.map { String(format: "%.2f", Double($0) / 1_073_741_824) } ?? "—",
+          v.memoryUsed.map { Double($0) / Double(max(1, v.memoryTotal)) },
+          unit: v.memoryUsed == nil ? nil : "GB")
+        dial("GPU", v.gpu.map { String(format: "%.0f%%", $0) } ?? "—", v.gpu.map { $0 / 100 })
       }
+      Divider()
       if let free = v.available, let total = v.capacity, total > 0 {
         bar(
           "internaldrive", "磁盘 · " + String(format: "%.0f%%", max(0, 100 - 100 * Double(free) / Double(total))),
