@@ -79,6 +79,11 @@ struct Connected: View {
   @State private var unlockHint: UUID?
   @State private var folded = false
   @State private var showSecurity = false
+  @State var settingsRoute: SettingsRoute?
+  @Namespace var settingsZoom
+  @Namespace private var receiptZoom
+  @State private var selectedEvent: Moment?
+  @State private var arrived = false
   @State var securityEditor: SecurityPlan?
   @State var filter = 0
   @State private var historyDay: String?
@@ -141,50 +146,21 @@ struct Connected: View {
   var mac: Desk { m.displayed(d) }
   var active: Bool { live.running == d.id }
   var motion: Animation? { quiet ? nil : .snappy(duration: 0.23) }
-  var lockPrompt: Binding<Bool> {
-    Binding<Bool>(
-      get: { self.target != nil },
-      set: { visible in
-        if !visible { self.target = nil }
-      })
-  }
   var body: some View {
-    pages.sheet(isPresented: lockPrompt) {
-      VStack(spacing: 16) {
-        HStack(spacing: 6) {
-          Text("锁定 " + d.name + "？").lineLimit(1).truncationMode(.middle)
-          Text("本次靠近不会自动解锁").foregroundStyle(.secondary).layoutPriority(1)
-        }
-        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
-        .accessibilityElement(children: .combine)
-        HStack(spacing: 12) {
-          Button {
-            target = nil
-          } label: {
-            Text("取消").frame(maxWidth: .infinity, minHeight: 48)
-              .background(.secondary.opacity(0.12), in: Capsule())
-          }.keyboardShortcut(.cancelAction)
-          Button {
-            guard let id = target, id == d.id, !blocked, !d.secure else { return }
-            target = nil
-            m.send(.lock, to: id)
-          } label: {
-            Label("立即锁定", systemImage: "lock.fill")
-              .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
-              .background(navy, in: Capsule())
-          }.disabled(blocked || d.secure || target != d.id)
-        }.buttonStyle(Press()).font(.subheadline)
+    pages
+      .onChange(of: d.id) { target = nil }
+      .onChange(of: d.secure) { target = nil }
+      .onChange(of: tab) { if tab != 0 { target = nil } }
+      .onChange(of: blocked) { if blocked { target = nil } }
+      .task(id: target) {
+        guard let id = target else { return }
+        do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        if target == id { target = nil }
       }
-      .padding(.horizontal, 20).padding(.top, 12)
-      .presentationDetents([.height(textSize.isAccessibilitySize ? 190 : 132)])
-      .presentationDragIndicator(.visible)
-      .onChange(of: d.id) { _, _ in target = nil }
-      .onChange(of: d.secure) { _, locked in if locked { target = nil } }
-    }
   }
   var pages: some View {
     TabView(selection: $tab) {
-      Tab("工位", systemImage: "macmini", value: 0) { page("工位", 0) { home } }
+      Tab("工位", systemImage: "macmini", value: 0) { page("NearDesk", 0) { home } }
       Tab("设备", systemImage: "cpu", value: 1) { page("设备", 1) { device } }
       Tab("动态", systemImage: "clock.arrow.circlepath", value: 2) { page("动态", 2) { history } }
       Tab("设置", systemImage: "gearshape", value: 3) { page("设置", 3) { settings } }
@@ -213,7 +189,7 @@ struct Connected: View {
       try? await Task.sleep(for: .seconds(2))
       if unlockHint == token { unlockHint = nil }
     }
-    .onChange(of: d.id) { _, _ in unlockHint = nil }
+    .onChange(of: d.id) { _, _ in unlockHint = nil; selectedEvent = nil; showMachine = false }
     .onChange(of: d.phoneReady) { _, _ in unlockHint = nil }
     .sensoryFeedback(.success, trigger: m.receipt?.id) { _, id in haptics && id != nil }
     .onChange(of: tab) { folded = false; unlockHint = nil }
@@ -230,7 +206,7 @@ struct Connected: View {
   func page<C: View>(_ title: String, _ index: Int, @ViewBuilder content: @escaping () -> C)
     -> some View
   {
-    ScrollViewReader { proxy in
+    Group {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           HStack {
@@ -247,27 +223,29 @@ struct Connected: View {
                 }
               }
             }
-            if index < 2 {
-              if index == 0 {
+            if index == 0 {
                 refreshControl
               } else {
                 Button {
                   refresh()
                 } label: {
                   Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed)
-                    .frame(width: 42, height: 42).background(.background, in: Circle())
+                    .frame(width: 42, height: 42).background(Color.secondary.opacity(0.08), in: Circle())
                 }.accessibilityLabel("同步快照")
               }
-            }
           }.frame(minHeight: 44)
           if !d.recent {
             Label("上次更新 " + china(d.stamp, "MM-dd HH:mm") + " · 等待同步", systemImage: "icloud.slash")
               .font(.footnote).foregroundStyle(.orange)
           }
           content()
+            .foregroundStyle(Journal.ink)
+            .opacity(quiet || tab == index ? 1 : 0)
+            .offset(y: quiet || tab == index ? 0 : 14)
+            .animation(quiet ? nil : .spring(duration: 0.36, bounce: 0.12), value: tab == index)
         }.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 98)
           .offset(y: index == 0 ? -pullDistance : 0)
-      }.background(scheme == .dark ? Color.black : mist).modifier(
+      }.background(Color(uiColor: .systemBackground)).modifier(
         OtherRefresh(enabled: index != 0, refresh: refresh)
       )
       .toolbar(.hidden, for: .tabBar)
@@ -280,7 +258,8 @@ struct Connected: View {
         guard showSecurity, tab == 3, index == 3 else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
-        withAnimation(motion) { proxy.scrollTo("security", anchor: .center) }
+        securityEditor = d.plan
+        settingsRoute = d.rules == nil ? .banner : .security
         showSecurity = false
       }
     }
@@ -292,73 +271,26 @@ struct Connected: View {
   func toggleLive() {
     Task { do { try await live.toggle(d) } catch { m.result = "无法开启实时活动，请检查系统设置中的实时活动权限。" } }
   }
-  var home: some View {
-    Group {
-      VStack(spacing: 16) {
-        HStack(spacing: 13) {
-          Button {
-            showMachine = true
-          } label: {
-            Group {
-              if d.name.localizedCaseInsensitiveContains("mac mini") {
-                Image("Mini2024").renderingMode(.original).resizable().scaledToFit()
-                  .frame(width: 74, height: 74)
-                  .shadow(color: .black.opacity(0.14), radius: 2, y: 2)
-                  .frame(width: 58, height: 58)
-                  .accessibilityHidden(true)
-              } else {
-                Image(systemName: "macmini.fill").font(.system(size: 30, weight: .medium))
-                  .foregroundStyle(tint).frame(width: 58, height: 58)
-                  .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
-              }
-            }
-              .overlay {
-                if !quiet {
-                  Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
-                    .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
-                    .allowsHitTesting(false)
-                }
-              }
-          }
-          .buttonStyle(Press())
-          .accessibilityLabel("查看 " + d.name + " 运行状态")
-          .sensoryFeedback(.selection, trigger: showMachine) { _, opened in haptics && opened }
-          .matchedTransitionSource(id: d.id, in: machineZoom)
-          .sheet(isPresented: $showMachine) {
-            if quiet {
-              MachineSheet(desk: d).tint(tint)
-            } else {
-              MachineSheet(desk: d).tint(tint).navigationTransition(.zoom(sourceID: d.id, in: machineZoom))
-            }
-          }
-          VStack(alignment: .leading, spacing: 4) {
-            Text(d.name).font(.title3.bold()).lineLimit(1)
-            Text("更新于 " + china(d.stamp, "HH:mm:ss")).font(.caption.monospacedDigit())
-              .foregroundStyle(.secondary)
-          }
-          Spacer()
-          HStack(spacing: 5) {
-            Circle().frame(width: 7, height: 7)
-            Text(d.recent ? d.state.components(separatedBy: " · ")[0] : "待同步").lineLimit(1)
-          }
-          .font(.caption.bold()).foregroundStyle(tint).padding(9).background(
-            tint.opacity(0.09), in: Capsule())
-        }
-        HStack(spacing: 0) {
-          metric(d.secure ? "lock.fill" : "lock.open.fill", d.secure ? "已锁定" : "未锁定")
-          Divider().frame(height: 20)
-          metric(d.lit ? "sun.max.fill" : "moon.fill", d.lit ? "已亮屏" : "已熄屏")
-          Divider().frame(height: 20)
-          Button {
-            tab = 1
-          } label: {
-            metric("cpu", d.connected ? "C3 在线" : "C3 离线")
-          }.buttonStyle(Press())
-        }
-        HStack(spacing: 10) {
+  private var lockControl: some View {
+    HStack(spacing: 8) {
+      if target == d.id && !d.secure {
+        Button { target = nil } label: {
+          Text("取消").padding(.horizontal, 18).frame(minHeight: 48)
+            .background(.thinMaterial,in: Capsule())
+        }.keyboardShortcut(.cancelAction).transition(.scale.combined(with: .opacity))
+        Button {
+          guard target == d.id, !blocked, !d.secure else { return }
+          target = nil
+          m.send(.lock, to:d.id)
+        } label: {
+          Text("确认锁定 · 本次暂停靠近解锁").lineLimit(1).minimumScaleFactor(0.68)
+            .foregroundStyle(.white).padding(.horizontal, 8).frame(maxWidth:.infinity,minHeight:48)
+            .background(navy,in: Capsule())
+        }.disabled(blocked)
+      } else {
           Button {
             if !d.secure {
-              target = d.id
+              withAnimation(motion) { target = d.id }
             } else if !paired {
               showSecurity = true
               tab = 3
@@ -385,9 +317,9 @@ struct Connected: View {
             .contentTransition(.opacity).animation(motion, value: operationText)
             .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
             .background {
-              let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+              let shape = Capsule()
               if !d.secure || paired {
-                shape.fill(actionGradient)
+                shape.fill(themeIndex == 0 ? LinearGradient(colors: d.secure ? [sea, Color(red:0,green:0.32,blue:0.30)] : [Color(red:0.08,green:0.23,blue:0.17),Color(red:0.04,green:0.16,blue:0.12)], startPoint:.leading,endPoint:.trailing) : actionGradient)
                   .overlay(shape.fill(.black.opacity(d.secure ? 0 : 0.18)))
                   .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 1))
                   .shadow(color: tint.opacity(0.16), radius: 5, y: 3)
@@ -396,16 +328,78 @@ struct Connected: View {
               }
             }
           }.disabled(inlineAction || blocked)
-        }.font(.subheadline.bold()).buttonStyle(Press())
-      }.slab()
-      TodayCard(day: DeskDay(d))
-      SignalPlot(d: d)
+
+      }
+    }.font(.subheadline.weight(.medium)).buttonStyle(Press())
+      .animation(quiet ? nil : .spring(duration:0.32,bounce:0.16),value:target)
+  }
+  private var macSticker: some View {
+    Button { showMachine = true } label: {
+      Group {
+        if d.name.localizedCaseInsensitiveContains("mac mini") {
+          Image("JournalMac").resizable().scaledToFit()
+        } else {
+          Image(systemName: "desktopcomputer").resizable().scaledToFit().padding(18)
+        }
+      }.frame(maxWidth: 146).shadow(color:.black.opacity(0.13),radius:3,y:4)
+        .rotationEffect(.degrees(!quiet && !arrived ? -9 : 0))
+        .scaleEffect(quiet || arrived ? 1 : 0.78)
+        .overlay {
+          if !quiet {
+            Circle().stroke(tint.opacity(0.35),lineWidth:1.5)
+              .scaleEffect(ripple ? 1.5 : 0.7).opacity(ripple ? 0 : 1)
+              .opacity(ripple ? 1 : 0).allowsHitTesting(false)
+          }
+        }
+    }.buttonStyle(Press())
+      .accessibilityLabel("查看 " + d.name + " 运行状态")
+      .sensoryFeedback(.selection,trigger:showMachine) { _, open in open && haptics }
+      .matchedTransitionSource(id:d.id,in:machineZoom)
+      .sheet(isPresented:$showMachine) {
+        MachineSheet(desk:d).tint(tint).journalZoom(d.id,machineZoom,quiet)
+      }
+  }
+  private func hero(_ day: DeskDay) -> some View {
+    let current = d.recent ? day.current : nil
+    let minutes = max(0,Int((current.map { day.end.timeIntervalSince($0) } ?? day.total)/60))
+    return VStack(spacing: 8) {
+      HStack(spacing: 0) {
+        VStack(alignment:.leading,spacing:4) {
+          Text(d.name).font(.headline).lineLimit(1).minimumScaleFactor(0.72)
+          Text(String(format:"%d:%02d",minutes/60,minutes%60))
+            .font(.system(size:49,weight:.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+            .accessibilityLabel(DeskDay.duration(Double(minutes*60)))
+            .contentTransition(.numericText()).animation(motion,value:minutes)
+          Text(current.map { "连续在座 · " + china($0) + " 起" } ?? ("今日累计 · " + (d.recent ? d.state : "待同步")))
+            .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        macSticker.frame(maxWidth:146,maxHeight:118)
+      }
+      HStack(spacing: 0) {
+        metric(d.lit ? "sun.max" : "moon", d.lit ? "已亮屏" : "已熄屏")
+        metric(d.secure ? "lock" : "lock.open", d.secure ? "已锁定" : "未锁定")
+        Button { tab = 1 } label: { metric("cpu",d.connected ? "C3 在线" : "C3 离线") }.buttonStyle(Press())
+      }.frame(minHeight:32)
+      lockControl
+    }.padding(16).background(Journal.lime,in:RoundedRectangle(cornerRadius:28))
+      .onAppear { withAnimation(quiet ? nil : .spring(duration:0.54,bounce:0.32)) { arrived = true } }
+      .onDisappear { arrived = false }
+  }
+  var home: some View {
+    let day = DeskDay(d)
+    return Group {
+      hero(day)
+      let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:12)) : AnyLayout(HStackLayout(spacing:12))
+      layout {
+        TodayCard(day:day)
+        JournalSignal(d:d)
+      }.frame(height: textSize.isAccessibilitySize ? 430 : 160)
       HStack {
         Text("最近动态").font(.headline)
         Spacer()
         Button {
           filter = 0
-          historyDay = nil
+          historyDay = ""
           tab = 2
         } label: {
           HStack(spacing: 4) {
@@ -415,6 +409,9 @@ struct Connected: View {
         }.font(.subheadline)
       }.padding(.horizontal, 3)
       rows(DeskDay.summary(d.events), compact: true)
+        .fullScreenCover(item:$selectedEvent) { e in
+          JournalReceipt(d:d,event:e).journalZoom(e.id,receiptZoom,quiet).tint(tint)
+        }
     }
   }
   func metric(_ icon: String, _ title: String) -> some View {
@@ -424,166 +421,387 @@ struct Connected: View {
   func rows(_ list: [Moment], compact: Bool = false) -> some View {
     VStack(spacing: 0) {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
-      ForEach(list) { e in EventRow(event: e, last: list.last?.id == e.id, compact: compact) }
-    }.padding(.horizontal, 6).slab(8)
+      ForEach(list) { e in
+        Button { selectedEvent = e } label: {
+          EventRow(event:e,last:list.last?.id == e.id,compact:compact)
+        }.buttonStyle(Press()).matchedTransitionSource(id:e.id,in:receiptZoom)
+      }
+    }.padding(.horizontal, 3)
   }
   var history: some View {
-    let days = Set(d.events.map { HistoryCalendar.day($0.date) })
-    let dates = Set(days.map(SecurityPlan.key))
-    let selected = historyDay.flatMap { dates.contains($0) ? $0 : nil }
-    let list = d.events.filter { e in
-      if let selected, SecurityPlan.key(e.date) != selected { return false }
-      return filter == 0
-        || (e.icon.contains("lock.") && !e.icon.contains("clock")
-          ? 1 : e.icon.contains("sun") || e.icon.contains("moon") ? 2 : 3) == filter
-    }
-    let groups = Dictionary(grouping: list) { china($0.date, "yyyy年M月d日") }
-    return VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 21) {
-        ForEach(0..<4) { i in
-          Button {
-            withAnimation(motion) { filter = i }
-          } label: {
-            VStack(spacing: 9) {
-              Text(["全部", "锁屏", "屏幕", "进出"][i]).font(
-                .subheadline.weight(filter == i ? .bold : .medium)
-              ).foregroundStyle(filter == i ? tint : .secondary)
-              ZStack {
-                Color.clear
-                if i == filter {
-                  Capsule().fill(tint).matchedGeometryEffect(id: "line", in: selector)
-                }
-              }.frame(width: 22, height: 3)
-            }.frame(minHeight: 42)
-          }.buttonStyle(Press())
+    JournalHistory(d: d, filter: $filter, historyDay: $historyDay, showCalendar: $showCalendar,
+                   haptics: haptics)
+      .id(d.id)
+      .onChange(of: d.id) { _, _ in historyDay = nil; showCalendar = false }
+  }
+}
+
+private enum JournalDates {
+  static let calendar: Calendar = {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    return c
+  }()
+  static let ink = Color(red: 0.06, green: 0.15, blue: 0.12)
+  static let sky = Color(red: 0.77, green: 0.89, blue: 1)
+  static let blue = Color(red: 0.10, green: 0.35, blue: 0.70)
+  static func day(_ date: Date) -> Date { calendar.startOfDay(for: date) }
+  static func week(_ date: Date) -> [Date] {
+    let offset = (calendar.component(.weekday, from: date) + 5) % 7
+    return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0 - offset, to: date) }
+  }
+}
+
+private struct JournalHistory: View {
+  let d: Desk
+  @Binding var filter: Int
+  @Binding var historyDay: String?
+  @Binding var showCalendar: Bool
+  let haptics: Bool
+  @State private var detail: Moment?
+  @Namespace private var zoom
+  @Namespace private var marker
+  @Environment(\.accessibilityReduceMotion) private var quiet
+  @Environment(\.colorScheme) private var scheme
+  private var motion: Animation? { quiet ? nil : .spring(duration: 0.38, bounce: 0.19) }
+
+  var body: some View {
+    let groups = Dictionary(grouping: d.events) { JournalDates.day($0.date) }
+    let days = groups.keys.sorted(by: >)
+    // nil follows the newest day, "" is the explicit all-dates filter.
+    let all = historyDay == ""
+    let focus = days.first { SecurityPlan.key($0) == historyDay } ?? days.first ?? JournalDates.day(Date())
+    let visible = all ? days : [focus]
+    let events = visible.map { day in (groups[day] ?? []).filter(matches) }
+    VStack(spacing: 12) {
+      weekCard(focus, days: Set(days), all: all)
+        .padding(.bottom, 12)
+        .matchedTransitionSource(id: "calendar", in: zoom)
+        .fullScreenCover(isPresented: $showCalendar) {
+          let calendar = HistoryCalendar(d: d, days: days, focus: focus, all: all) { key in
+            withAnimation(motion) { historyDay = key }
+            showCalendar = false
+          }
+          if quiet { calendar }
+          else { calendar.navigationTransition(.zoom(sourceID: "calendar", in: zoom)) }
         }
-        Spacer()
-        Button { showCalendar = true } label: {
-          HStack(spacing: 4) {
-            Label(selected.map { String($0.suffix(5)) } ?? "全部日期", systemImage: "calendar")
-            Image(systemName: "chevron.down").font(.caption2)
-          }.font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
-            .frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(Press()).foregroundStyle(tint).disabled(days.isEmpty)
-          .accessibilityValue("\(list.count) 条记录")
-          .popover(isPresented: $showCalendar, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            HistoryCalendar(days: days, selected: selected, tint: tint) { day in
-              historyDay = day
-              showCalendar = false
+      categoryBar
+      if events.allSatisfy(\.isEmpty) {
+        ContentUnavailableView("暂无相关动态", systemImage: "clock")
+      } else {
+        LazyVStack(spacing: 0) {
+          ForEach(visible.indices, id: \.self) { index in
+            if !events[index].isEmpty {
+              if all {
+                HStack {
+                  Text(china(visible[index], "yyyy年M月d日") + " · 北京时间")
+                  Spacer()
+                  Text("累计在座 " + DeskDay.duration(DeskDay(d, on: visible[index]).total))
+                    .foregroundStyle(sea).monospacedDigit()
+                }.font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical, 10)
+              }
+              ForEach(events[index]) { e in
+                Button { detail = e } label: {
+                  EventRow(event: e, last: events[index].last?.id == e.id)
+                    .frame(minHeight: 54).contentShape(Rectangle())
+                }.buttonStyle(Press()).matchedTransitionSource(id: e.id, in: zoom)
+              }
             }
           }
-          .sensoryFeedback(.selection, trigger: showCalendar) { _, open in haptics && open }
-          .onChange(of: d.id) { _, _ in historyDay = nil; showCalendar = false }
-          .onChange(of: days.isEmpty) { _, empty in if empty { showCalendar = false } }
+        }.transition(.opacity)
       }
-      if list.isEmpty { ContentUnavailableView("暂无相关动态", systemImage: "clock") }
-      ForEach(groups.keys.sorted { groups[$0]!.first!.date > groups[$1]!.first!.date }, id: \.self)
-      { day in
-        if let date = groups[day]?.first?.date {
-          let total = DeskDay(d, on: date).total
-          HStack {
-            Text(day + " · 北京时间").foregroundStyle(.secondary)
-            Spacer()
-            Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(sea).monospacedDigit()
-          }.font(.caption.weight(.medium)).padding(.horizontal, 3)
+    }
+    .fullScreenCover(item: $detail) { e in
+      if quiet { JournalReceipt(d: d, event: e) }
+      else { JournalReceipt(d: d, event: e).navigationTransition(.zoom(sourceID: e.id, in: zoom)) }
+    }
+    .sensoryFeedback(.selection, trigger: showCalendar) { _, open in haptics && open }
+    .sensoryFeedback(.selection, trigger: historyDay) { _, _ in haptics }
+    .onChange(of: d.events.isEmpty) { _, empty in if empty { showCalendar = false } }
+  }
+
+  private func matches(_ event: Moment) -> Bool {
+    let icon = event.icon
+    let category = icon.contains("lock.") && !icon.contains("clock")
+      ? 1 : icon.contains("sun") || icon.contains("moon") ? 2 : 3
+    return filter == 0 || category == filter
+  }
+
+  private var categoryBar: some View {
+    HStack(spacing: 0) {
+      ForEach(0..<4) { i in
+        Button { withAnimation(motion) { filter = i } } label: {
+          Text(["全部", "锁屏", "屏幕", "进出"][i])
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(filter == i ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background {
+              if filter == i {
+                Capsule().fill(scheme == .dark ? Color(red: 0.12, green: 0.41, blue: 0.32) : JournalDates.ink)
+                  .matchedGeometryEffect(id: "category", in: marker)
+              }
+            }.contentShape(Rectangle())
+        }.buttonStyle(Press()).accessibilityAddTraits(filter == i ? .isSelected : [])
+      }
+    }.padding(4).background(Color.secondary.opacity(0.09), in: Capsule())
+  }
+
+  private func weekCard(_ focus: Date, days: Set<Date>, all: Bool) -> some View {
+    let week = JournalDates.week(focus)
+    let totals = week.map { days.contains($0) ? DeskDay(d, on: $0).total : 0 }
+    let ceiling = max(1, totals.max() ?? 0)
+    return VStack(spacing: 8) {
+      Button { showCalendar = true } label: {
+        HStack {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+              Text(all ? "全部日期" : china(focus, "M 月 d 日"))
+              Image(systemName: "chevron.down").font(.caption2)
+            }.font(.subheadline.weight(.medium)).foregroundStyle(JournalDates.blue)
+              .padding(.horizontal, 15).frame(minHeight: 34).background(.white.opacity(0.60), in: Capsule())
+            Text(DeskDay.duration(DeskDay(d, on: focus).total))
+              .font(.title.bold()).lineLimit(1).minimumScaleFactor(0.52).monospacedDigit()
+              .contentTransition(.numericText())
+            Text(all ? china(focus, "M 月 d 日") + " · 累计在座" : "累计在座")
+              .font(.footnote).foregroundStyle(JournalDates.blue)
+          }
+          Spacer(minLength: 0)
+          Image("JournalCalendar").resizable().scaledToFit().frame(width: 96, height: 96)
+            .accessibilityHidden(true)
+            .phaseAnimator([0.0, -7, 3], trigger: focus) { view, angle in
+              view.rotationEffect(.degrees(quiet ? 0 : angle))
+            } animation: { _ in quiet ? nil : .snappy(duration: 0.16) }
+        }.padding(.horizontal, 9).contentShape(Rectangle())
+      }.buttonStyle(Press()).disabled(days.isEmpty).accessibilityHint("按日期查看")
+      HStack(spacing: 0) {
+        ForEach(week.indices, id: \.self) { i in
+          let date = week[i]
+          let active = focus == date
+          let available = days.contains(date)
+          Button {
+            withAnimation(motion) { historyDay = SecurityPlan.key(date) }
+          } label: {
+            VStack(spacing: 4) {
+              Capsule()
+                .fill(active ? JournalDates.blue : JournalDates.blue.opacity(available ? 0.48 : 0.17))
+                .frame(width: 23, height: max(5, CGFloat(totals[i] / ceiling) * 87 + (active && totals[i] > 0 ? 5 : 0)))
+                .frame(height: 95, alignment: .bottom)
+              Text(["一","二","三","四","五","六","日"][i]).font(.caption)
+              Text(china(date, "d")).font(.footnote.monospacedDigit())
+            }.foregroundStyle(active ? JournalDates.blue : JournalDates.ink)
+              .frame(maxWidth: .infinity, minHeight: 150)
+              .background {
+                if active {
+                  RoundedRectangle(cornerRadius: 22).fill(.white.opacity(0.72))
+                    .matchedGeometryEffect(id: "day", in: marker)
+                }
+              }.contentShape(Rectangle())
+          }.buttonStyle(Press()).disabled(!available)
+            .accessibilityLabel(china(date, "M月d日"))
+            .accessibilityValue(available ? DeskDay.duration(totals[i]) : "无记录")
+            .accessibilityAddTraits(active ? .isSelected : [])
         }
-        rows(groups[day] ?? [])
+      }
+    }.padding(8).padding(.top, 8).foregroundStyle(JournalDates.ink)
+      .background(JournalDates.sky, in: RoundedRectangle(cornerRadius: 27))
+  }
+}
+
+private struct JournalPage<Content: View>: View {
+  let title: String
+  let action: String
+  let enabled: Bool
+  let perform: () -> Void
+  @ViewBuilder let content: () -> Content
+  @Environment(\.dismiss) private var dismiss
+  var body: some View {
+    VStack(spacing: 16) {
+      Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+        .overlay(alignment: .leading) {
+          Button { dismiss() } label: {
+            Image(systemName: "arrow.left").frame(width: 44, height: 44)
+              .background(.secondary.opacity(0.09), in: Circle())
+          }.accessibilityLabel("返回")
+        }
+      ScrollView {
+        VStack(spacing: 24, content: content).padding(.top, 4)
+      }.scrollBounceBehavior(.basedOnSize)
+      Button(action: perform) {
+        Text(action).font(.subheadline.weight(.medium))
+          .frame(maxWidth: .infinity, minHeight: 54).contentShape(Capsule())
+          .foregroundStyle(Color(.systemBackground)).background(Color.primary, in: Capsule())
+      }
+        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        .padding(.bottom, 18)
+    }.padding(.horizontal, 22).padding(.top, 4).buttonStyle(Press()).foregroundStyle(.primary)
+  }
+}
+
+private struct HistoryCalendar: View {
+  let d: Desk
+  let days: [Date]
+  let focus: Date
+  let all: Bool
+  let choose: (String) -> Void
+  @State private var visibleMonth: Date?
+  @Environment(\.accessibilityReduceMotion) private var quiet
+  @AppStorage("haptics") private var haptics = true
+  private let c = JournalDates.calendar
+  var body: some View {
+    let months = Set(days.compactMap { c.dateInterval(of: .month, for: $0)?.start }).sorted()
+    let index = months.firstIndex { $0 == visibleMonth }
+      ?? months.firstIndex { c.isDate($0, equalTo: focus, toGranularity: .month) } ?? 0
+    let today = JournalDates.day(Date())
+    JournalPage(title: "按日期查看", action: "回到今天", enabled: days.contains(today),
+                perform: { choose(SecurityPlan.key(today)) }) {
+      if months.indices.contains(index) {
+        let month = months[index]
+        let dates = Set(days.filter { c.isDate($0, equalTo: month, toGranularity: .month) })
+        let total = dates.reduce(0.0) { $0 + DeskDay(d, on: $1).total }
+        HStack(spacing: 4) {
+          VStack(alignment: .leading, spacing: 14) {
+            Text(china(month, "M 月") + "累计在座").font(.subheadline)
+            Text(DeskDay.duration(total)).font(.title.bold()).monospacedDigit()
+              .minimumScaleFactor(0.5).lineLimit(1).contentTransition(.numericText())
+            Text("\(dates.count) 天有记录").font(.footnote)
+          }
+          Spacer(minLength: 0)
+          Image("JournalCalendar").resizable().scaledToFit().frame(width: 108, height: 118)
+            .accessibilityHidden(true)
+        }.padding(20).foregroundStyle(JournalDates.ink)
+          .background(JournalDates.sky, in: RoundedRectangle(cornerRadius: 26))
+        VStack(spacing: 10) {
+          HStack {
+            Text(china(month, "yyyy 年 M 月")).font(.headline).monospacedDigit()
+              .contentTransition(.numericText())
+            Spacer()
+            arrow(-1, index, months)
+            arrow(1, index, months)
+          }
+          grid(month, dates: dates).id(month).transition(.opacity)
+        }.padding(16).background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 26))
+          .gesture(DragGesture(minimumDistance: 36).onEnded { value in
+            let dx = value.translation.width
+            guard abs(dx) > abs(value.translation.height) else { return }
+            change(index + (dx < 0 ? 1 : -1), months)
+          })
+          .sensoryFeedback(.selection, trigger: visibleMonth) { _, _ in haptics }
+        HStack {
+          Text("有标记的日期包含工位记录").foregroundStyle(.secondary)
+          Spacer()
+          Button { choose("") } label: {
+            HStack {
+              Text("全部日期")
+              if all { Image(systemName: "checkmark") }
+            }.padding(.horizontal, 12).frame(minHeight: 44)
+              .background(.secondary.opacity(0.1), in: Capsule())
+          }
+        }.font(.footnote)
+      }
+    }
+  }
+
+  private func change(_ target: Int, _ months: [Date]) {
+    guard months.indices.contains(target) else { return }
+    withAnimation(quiet ? nil : .snappy(duration: 0.28)) { visibleMonth = months[target] }
+  }
+
+  private func arrow(_ step: Int, _ index: Int, _ months: [Date]) -> some View {
+    let enabled = months.indices.contains(index + step)
+    return Button { change(index + step, months) } label: {
+      Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
+        .frame(width: 44, height: 44).background(Color(.systemBackground), in: Circle())
+    }.accessibilityLabel(step < 0 ? "上一个有记录的月份" : "下一个有记录的月份")
+      .disabled(!enabled).opacity(enabled ? 1 : 0.3)
+  }
+
+  private func grid(_ month: Date, dates: Set<Date>) -> some View {
+    let offset = (c.component(.weekday, from: month) + 5) % 7
+    let count = c.range(of: .day, in: .month, for: month)?.count ?? 0
+    return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 1) {
+      ForEach(Array("一二三四五六日"), id: \.self) { name in
+        Text(String(name)).font(.caption).foregroundStyle(.secondary).frame(height: 40)
+      }
+      ForEach(0..<42, id: \.self) { i in
+        let n = i - offset
+        if n >= 0, n < count, let date = c.date(byAdding: .day, value: n, to: month) {
+          let active = !all && date == focus
+          let available = dates.contains(date)
+          Button { choose(SecurityPlan.key(date)) } label: {
+            Text(String(n + 1)).font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+              .foregroundStyle(active ? Color.white : available ? Color.primary : .secondary.opacity(0.42))
+              .frame(maxWidth: .infinity, minHeight: 44)
+              .background(Circle().fill(active ? JournalDates.ink : Color.clear))
+              .overlay(alignment: .bottom) {
+                if available {
+                  Capsule().fill(active ? Color.green : sea).frame(width: 14, height: 3).padding(.bottom, 5)
+                }
+              }.contentShape(Rectangle())
+          }.disabled(!available).accessibilityLabel(china(date, "M月d日"))
+            .accessibilityAddTraits(active ? .isSelected : [])
+        } else { Color.clear.frame(height: 44) }
       }
     }
   }
 }
 
-
-private struct HistoryCalendar: View {
-  let days: Set<Date>
-  let selected: String?
-  let tint: Color
-  let choose: (String?) -> Void
-  @State private var visibleMonth: Date?
+struct JournalReceipt: View {
+  let d: Desk
+  let event: Moment
+  @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var quiet
-  private static let calendar: Calendar = {
-    var c = Calendar(identifier: .gregorian)
-    c.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-    return c
-  }()
-  static func day(_ date: Date) -> Date { calendar.startOfDay(for: date) }
-
+  @State private var appeared = false
+  private var preceding: ArraySlice<Moment> {
+    guard let index = d.events.firstIndex(where: { $0.id == event.id }) else { return [] }
+    return d.events.suffix(from: index + 1)
+  }
+  private var screen: String {
+    let source = ([event] + Array(preceding)).first { $0.icon.contains("moon") || $0.icon.contains("sun") }
+    guard let source else { return "暂无记录" }
+    return source.icon.contains("moon") ? "已熄屏" : "已亮屏"
+  }
   var body: some View {
-    let c = Self.calendar
-    let months = Set(days.compactMap { c.dateInterval(of: .month, for: $0)?.start }).sorted()
-    let initial = days.first { SecurityPlan.key($0) == selected } ?? days.max() ?? Date()
-    let index = months.firstIndex { $0 == visibleMonth }
-      ?? months.firstIndex { c.isDate($0, equalTo: initial, toGranularity: .month) } ?? 0
-    if months.indices.contains(index) {
-      let month = months[index]
-      let offset = (c.component(.weekday, from: month) + 5) % 7
-      let count = c.range(of: .day, in: .month, for: month)?.count ?? 0
-      VStack(spacing: 4) {
-        HStack {
-          arrow(-1, index, months)
-          Spacer()
-          Text(china(month, "yyyy年M月")).font(.headline).monospacedDigit()
-          Spacer()
-          arrow(1, index, months)
-        }
-        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-          GridRow {
-            ForEach(Array("一二三四五六日"), id: \.self) { name in
-              Text(String(name)).font(.caption).foregroundStyle(.secondary).frame(height: 24)
+    JournalPage(title: "动态详情", action: "完成", enabled: true, perform: { dismiss() }) {
+      VStack(spacing: 16) {
+        Image("JournalMac").resizable().scaledToFit().frame(width: 144, height: 124)
+          .scaleEffect(appeared || quiet ? 1 : 0.77)
+          .rotationEffect(.degrees(appeared || quiet ? 0 : -9))
+          .accessibilityHidden(true)
+        Text(event.title).font(.title2.bold()).multilineTextAlignment(.center)
+        Text(china(event.date, "M 月 d 日  ·  HH:mm:ss")).font(.callout.monospacedDigit())
+      }.foregroundStyle(JournalDates.ink).padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 316)
+        .background(Color(red: 1, green: 0.90, blue: 0.68), in: RoundedRectangle(cornerRadius: 26))
+        .overlay(alignment: .bottom) {
+          Canvas { ctx, size in
+            let count = Int(size.width / 20)
+            for i in 0..<count {
+              let x = (size.width - CGFloat(count) * 20) / 2 + 2 + CGFloat(i) * 20
+              ctx.fill(Path(ellipseIn: CGRect(x: x, y: 0, width: 16, height: 16)),
+                       with: .color(Color(.systemBackground)))
             }
-          }
-          ForEach(0..<6, id: \.self) { row in
-            GridRow {
-              ForEach(0..<7, id: \.self) { column in
-                let n = row * 7 + column - offset
-                if n >= 0, n < count, let date = c.date(byAdding: .day, value: n, to: month) {
-                  cell(date, number: n + 1)
-                } else {
-                  Color.clear.frame(maxWidth: .infinity).frame(height: 38)
-                }
-              }
-            }
-          }
-        }.animation(quiet ? nil : .easeOut(duration: 0.16), value: month)
-        Button { choose(nil) } label: {
-          HStack {
-            Image(systemName: "calendar").foregroundStyle(tint)
-            Text("全部日期")
-            Spacer()
-            if selected == nil { Image(systemName: "checkmark").foregroundStyle(tint) }
-          }.padding(.horizontal, 12).frame(minHeight: 44)
-            .background(tint.opacity(selected == nil ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 14))
-            .contentShape(Rectangle())
+          }.frame(height: 16).offset(y: 6)
         }
-      }.font(.callout).buttonStyle(Press()).padding(12).frame(width: 316)
-        .presentationBackground(Color(.systemBackground))
-        .presentationCompactAdaptation(.popover)
-    }
+      VStack(spacing: 0) {
+        row("desktopcomputer", "设备", d.name)
+        row("sun.max", "屏幕", screen)
+        if let prior = preceding.first {
+          let format = JournalDates.day(prior.date) == JournalDates.day(event.date) ? "HH:mm:ss" : "MM-dd HH:mm:ss"
+          row("clock.arrow.circlepath", "前一条动态", prior.title + " · " + china(prior.date, format))
+        }
+      }
+    }.onAppear { withAnimation(quiet ? nil : .spring(duration: 0.52, bounce: 0.34)) { appeared = true } }
   }
 
-  private func arrow(_ step: Int, _ index: Int, _ months: [Date]) -> some View {
-    let target = index + step
-    return Button {
-      if months.indices.contains(target) { visibleMonth = months[target] }
-    } label: {
-      Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
-        .foregroundStyle(tint).frame(width: 44, height: 44).contentShape(Rectangle())
-    }.accessibilityLabel(step < 0 ? "上一个有记录的月份" : "下一个有记录的月份")
-      .disabled(!months.indices.contains(target)).opacity(months.indices.contains(target) ? 1 : 0.25)
-  }
-
-  private func cell(_ date: Date, number: Int) -> some View {
-    let key = SecurityPlan.key(date)
-    let active = selected == key
-    let available = days.contains(date)
-    return Button { choose(key) } label: {
-      Text(String(number)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        .foregroundStyle(active ? Color.white : available ? tint : Color.secondary.opacity(0.5))
-        .frame(maxWidth: .infinity).frame(height: 38)
-        .background(Circle().fill(tint.opacity(active ? 1 : available ? 0.1 : 0)).padding(2))
-        .contentShape(Rectangle())
-    }.disabled(!available).accessibilityLabel(china(date, "M月d日"))
-      .accessibilityAddTraits(active ? .isSelected : [])
+  private func row(_ icon: String, _ title: String, _ value: String) -> some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).frame(width: 36, height: 36)
+        .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+      Text(title).layoutPriority(1)
+      Spacer(minLength: 0)
+      Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+    }.font(.subheadline).frame(minHeight: 68)
+      .overlay(alignment: .bottom) { Divider().padding(.leading, 48) }
   }
 }
 
@@ -591,7 +809,7 @@ private struct OtherRefresh: ViewModifier {
   let enabled: Bool
   let refresh: @MainActor () -> Void
   @ViewBuilder func body(content: Content) -> some View {
-    if enabled { content.refreshable { await refresh() } } else { content }
+    if enabled { content.refreshable { refresh() } } else { content }
   }
 }
 
@@ -659,7 +877,7 @@ extension Connected {
                 ? 0
                 : feedback == .idle ? min(1, pullDistance / threshold) * 250 : 0)
           )
-          .frame(width: 42, height: 42).background(.background, in: Circle())
+          .frame(width: 42, height: 42).background(Color.secondary.opacity(0.08), in: Circle())
       }
     }
     .allowsHitTesting(requestStamp == nil)
@@ -697,11 +915,13 @@ extension Connected {
   }
 }
 
-private struct MachineSheet: View {
+struct MachineSheet: View {
   let desk: Desk
   @AppStorage private var preferredMouse: String
 
-  init(desk: Desk) {
+  let showBatteries: Bool
+  init(desk: Desk, showBatteries: Bool = false) {
+    self.showBatteries = showBatteries
     self.desk = desk
     _preferredMouse = AppStorage(wrappedValue: "", "preferredModel." + desk.id.uuidString + ".mouse-")
   }
@@ -711,7 +931,7 @@ private struct MachineSheet: View {
     .system(style).monospacedDigit()
   }
   private func measure(_ value: String, _ unit: String) -> Text {
-    let suffix = Text(unit).font(.footnote).foregroundStyle(.secondary)
+    let suffix = Text(unit).font(.footnote)
     return Text("\(value)\u{2009}\(suffix)")
   }
   private func rate(_ bytes: Double?) -> Text {
@@ -737,35 +957,35 @@ private struct MachineSheet: View {
   private func dial(_ title: String, _ value: String, _ ratio: Double?, unit: String? = nil) -> some View {
     VStack(spacing: 10) {
       ZStack {
-        Circle().stroke(Color.secondary.opacity(0.14), lineWidth: 10)
+        Circle().stroke(Color.blue.opacity(0.12), lineWidth: 8)
         if let ratio, ratio > 0 {
-          Circle().trim(from: 0, to: min(1, ratio))
-            .stroke(.tint, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+          Circle().trim(from: 0, to: entered ? min(1, ratio) : 0)
+            .stroke(.tint, style: StrokeStyle(lineWidth: 8, lineCap: .round))
             .rotationEffect(.degrees(-90))
             .animation(quiet ? nil : .easeInOut(duration: 0.36), value: ratio)
         }
         VStack(spacing: 1) {
-          Text(value).font(digits(.title3))
+          Text(value).font(digits(.body))
             .contentTransition(.numericText())
           if let unit { Text(unit).font(.subheadline).foregroundStyle(.secondary) }
         }.lineLimit(1).minimumScaleFactor(0.5).padding(9)
-      }.frame(maxWidth: 92).aspectRatio(1, contentMode: .fit).padding(6)
+      }.frame(maxWidth: 84).aspectRatio(1, contentMode: .fit).padding(5)
       Text(title).font(.subheadline).foregroundStyle(.secondary)
     }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
   }
   private func bar(_ icon: String, _ title: String, _ value: String, _ fraction: Double?)
     -> some View
   {
-    HStack(spacing: 12) {
-      Image(systemName: icon).foregroundStyle(.tint).frame(width: 22)
+    HStack(spacing: 7) {
+      Image(systemName: icon).foregroundStyle(.tint).frame(width: 17)
       VStack(spacing: 7) {
-        LabeledContent(title, value: value).font(digits(.subheadline))
+        LabeledContent(title, value: value).font(digits(.caption))
           .contentTransition(.numericText())
         if let fraction {
           Capsule().fill(Color.secondary.opacity(0.18))
             .overlay(alignment: .leading) {
               GeometryReader { bounds in
-                Capsule().fill(.tint).frame(width: bounds.size.width * min(1, max(0, fraction)))
+                Capsule().fill(.tint).frame(width: bounds.size.width * (entered ? min(1, max(0, fraction)) : 0))
               }
             }.frame(height: 8).accessibilityHidden(true)
             .animation(quiet ? nil : .easeOut(duration: 0.32), value: fraction)
@@ -773,81 +993,81 @@ private struct MachineSheet: View {
       }
     }.accessibilityElement(children: .combine)
   }
-  private func stat(_ icon: String, _ label: String, _ value: Text) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 5) {
-        Image(systemName: icon).foregroundStyle(.tint).frame(width: 15)
-        Text(label).foregroundStyle(.secondary)
-      }.font(digits(.footnote))
-      value.font(digits(.body))
-        .lineLimit(1).minimumScaleFactor(0.72).contentTransition(.numericText())
-    }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
-  }
+  private let ink = Color(red: 0.06, green: 0.15, blue: 0.12)
+  @State private var entered = false
+
   private func summary(_ v: MacVitals) -> some View {
-    VStack(spacing: 17) {
-      HStack(spacing: 14) {
-        if desk.name.localizedCaseInsensitiveContains("mac mini") {
-          Image("Mini2024").resizable().scaledToFit().frame(width: 72, height: 62)
-            .shadow(color: .black.opacity(0.14), radius: 2, y: 2).accessibilityHidden(true)
-        } else {
-          Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(.tint)
+    VStack(spacing: 16) {
+      VStack(spacing: 5) {
+        Group {
+          if desk.name.localizedCaseInsensitiveContains("mac mini") {
+            Image("JournalMac").resizable().scaledToFit()
+          } else {
+            Image(systemName: "desktopcomputer").font(.system(size: 60))
+          }
         }
-        VStack(alignment: .leading, spacing: 5) {
-          Text(desk.name).font(digits(.headline))
-          Text("\(v.cores) 核 · \(v.memoryTotal / 1_073_741_824) GB 内存").font(digits(.caption)).foregroundStyle(.secondary)
-          Text(v.system).font(digits(.subheadline)).foregroundStyle(.tint)
+        .frame(height: 116)
+        .scaleEffect(entered ? 1 : 0.86).rotationEffect(.degrees(entered ? 0 : -5))
+        .accessibilityHidden(true)
+        Text(desk.name).font(.title3.bold())
+        Text("\(v.system)   ·   \(v.cores) 核   ·   \(v.memoryTotal / 1_073_741_824) GB")
+          .font(digits(.footnote)).opacity(0.8)
+      }
+      .padding(13).frame(maxWidth: .infinity, minHeight: 203)
+      .foregroundStyle(ink)
+      .background(Color(red: 0.77, green: 0.94, blue: 0.64), in: RoundedRectangle(cornerRadius: 26))
+      VStack(spacing: 12) {
+        layout {
+          dial("CPU", v.cpu.map { String(format: "%.0f%%", $0) } ?? "—", v.cpu.map { $0 / 100 })
+          dial("内存", v.memoryUsed.map { String(format: "%.2f", Double($0) / 1_073_741_824) } ?? "—",
+            v.memoryUsed.map { Double($0) / Double(max(1, v.memoryTotal)) },
+            unit: v.memoryUsed == nil ? nil : "GB")
+          dial("GPU", v.gpu.map { String(format: "%.0f%%", $0) } ?? "—", v.gpu.map { $0 / 100 })
         }
-        Spacer(minLength: 0)
-        VStack(alignment: .trailing, spacing: 5) {
-          Text(desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样时间" : "历史快照")
-            .foregroundStyle(.secondary)
-          Text(
-            china(
-              v.sampled,
-              SecurityPlan.key(v.sampled) == SecurityPlan.key(Date()) ? "HH:mm:ss" : "MM-dd HH:mm"))
-        }.font(digits(.caption))
-      }
-      Divider()
-      layout {
-        dial("CPU", v.cpu.map { String(format: "%.0f%%", $0) } ?? "—", v.cpu.map { $0 / 100 })
-        dial("内存", v.memoryUsed.map { String(format: "%.2f", Double($0) / 1_073_741_824) } ?? "—",
-          v.memoryUsed.map { Double($0) / Double(max(1, v.memoryTotal)) },
-          unit: v.memoryUsed == nil ? nil : "GB")
-        dial("GPU", v.gpu.map { String(format: "%.0f%%", $0) } ?? "—", v.gpu.map { $0 / 100 })
-      }
-      Divider()
-      if let free = v.available, let total = v.capacity, total > 0 {
-        bar(
-          "internaldrive", "磁盘 · " + String(format: "%.0f%%", max(0, 100 - 100 * Double(free) / Double(total))),
-          "可用 " + ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " / "
-            + ByteCountFormatter.string(fromByteCount: total, countStyle: .file),
-          1 - Double(free) / Double(total))
-      }
-    }.slab(18)
+        if let free = v.available, let total = v.capacity, total > 0 {
+          bar(
+            "internaldrive", "磁盘 · " + String(format: "%.0f%%", max(0, 100 - 100 * Double(free) / Double(total))),
+            "可用 " + ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " / "
+              + ByteCountFormatter.string(fromByteCount: total, countStyle: .file),
+            1 - Double(free) / Double(total))
+        }
+      }.padding(15).background(Color.blue.opacity(0.075), in: RoundedRectangle(cornerRadius: 22)).tint(.blue)
+    }
   }
+
+  private func tile(_ title: String, _ reading: Text, _ note: Text, _ color: Color) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(title).font(.subheadline.weight(.medium))
+      reading.font(digits(.title2)).lineLimit(1).minimumScaleFactor(0.72)
+        .contentTransition(quiet ? .identity : .numericText())
+      note.font(digits(.footnote)).opacity(0.85)
+    }.padding(15).frame(maxWidth: .infinity, minHeight: 123, alignment: .leading)
+      .foregroundStyle(ink).background(color, in: RoundedRectangle(cornerRadius: 22))
+      .accessibilityElement(children: .combine)
+  }
+
   private func environment(_ v: MacVitals) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      layout {
-        stat("arrow.down.circle", "下载", rate(v.incoming))
-        stat("arrow.up.circle", "上传", rate(v.outgoing))
+    let state = [0: "正常", 1: "略高", 2: "较高", 3: "严重"][v.thermal] ?? "未知"
+    return layout {
+      tile("网络下载", rate(v.incoming), Text("上传 \(rate(v.outgoing))"),
+           Color(red: 0.77, green: 0.89, blue: 1))
+      tile("PMU 温度", v.pmu.map { measure(String(format: "%.1f", $0), "°C") } ?? Text("—"),
+           Text("热状态" + state), Color(red: 1, green: 0.82, blue: 0.71))
+    }
+  }
+
+  private func systemInfo(_ v: MacVitals) -> some View {
+    VStack(spacing: 12) {
+      LabeledContent { uptime(v.uptime) } label: { Label("开机时长", systemImage: "clock") }
+      if let h = desk.hardware {
+        if !h.screen.isEmpty, !h.resolution.isEmpty, h.resolution != "正在探测" {
+          LabeledContent {
+            Text(h.resolution).multilineTextAlignment(.trailing)
+          } label: { Label(h.screen, systemImage: "display") }
+        }
       }
-      Divider()
-      layout {
-        let state = [0: "正常", 1: "略高", 2: "较高", 3: "严重"][v.thermal] ?? "未知"
-        stat(
-          "thermometer.medium", v.pmu == nil ? "系统热状态" : "PMU · " + state,
-          v.pmu.map { measure(String(format: "%.1f", $0), "°C") } ?? Text(state))
-        stat("clock", "开机时长", uptime(v.uptime))
-      }
-      if let h = desk.hardware, !h.screen.isEmpty, !h.resolution.isEmpty, h.resolution != "正在探测" {
-        Divider()
-        LabeledContent {
-          Text(h.resolution).multilineTextAlignment(.trailing)
-        } label: {
-          Label { Text(h.screen) } icon: { Image(systemName: "display").foregroundStyle(.tint) }
-        }.font(digits(.footnote))
-      }
-    }.slab(18)
+    }.font(digits(.footnote)).padding(15)
+      .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19))
   }
   private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals, fallback: String = "mouse", mouseName: String? = nil) -> some View {
     let kind = charge?.type ?? fallback
@@ -881,8 +1101,9 @@ private struct MachineSheet: View {
             Capsule().frame(width: 6, height: 1.6).offset(x: -3.7, y: 10)
           }
         } else { Image(systemName: icon) }
-      }.foregroundStyle(.tint).frame(width: 36, height: 36).accessibilityHidden(true)
-        .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+      }.foregroundStyle(ink).frame(width: 40, height: 40).accessibilityHidden(true)
+        .background(kind == "logitechKeyboard" ? Color(red: 1, green: 0.89, blue: 0.79)
+                       : Color(red: 0.88, green: 0.96, blue: 0.82), in: RoundedRectangle(cornerRadius: 12))
       VStack(alignment: .leading, spacing: 3) {
         if selectable {
           Menu {
@@ -920,13 +1141,14 @@ private struct MachineSheet: View {
   }
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
           if let v = desk.vitals {
             summary(v)
             environment(v)
             VStack(alignment: .leading, spacing: 14) {
-              Text("外设电量").font(.headline)
+              Text("外设电量").font(.headline).id("batteries")
               let items = v.batteries ?? []
               let mice = items.filter { $0.isMouse }
               let keyboards = items.filter { $0.isKeyboard }
@@ -953,15 +1175,29 @@ private struct MachineSheet: View {
                 Divider()
                 batteryRow(charge, v)
               }
-            }.slab(18)
+            }.padding(.top, 5)
+            systemInfo(v)
+            Text((desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样于 " : "历史快照 ") +
+                 china(v.sampled, SecurityPlan.key(v.sampled) == SecurityPlan.key(Date()) ? "HH:mm:ss" : "MM-dd HH:mm"))
+              .font(digits(.caption)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+
           } else {
             ContentUnavailableView(
               "暂无运行快照", systemImage: "macmini", description: Text("请确认 Mac 端已更新并开启联动。"))
           }
-        }.padding()
-      }.background(Color(uiColor: .systemGroupedBackground))
+          }.padding(.horizontal, 20).padding(.vertical, 15)
+        }
+        .onAppear {
+          if showBatteries { proxy.scrollTo("batteries", anchor: .top) }
+          withAnimation(quiet ? nil : .spring(duration: 0.54, bounce: 0.22)) { entered = true }
+        }
+      }
         .navigationTitle("运行状态").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("完成") { dismiss() } }
+        .toolbar {
+          ToolbarItem(placement: .topBarLeading) {
+            Button { dismiss() } label: { Image(systemName: "arrow.left") }.accessibilityLabel("返回")
+          }
+        }
     }
   }
 }

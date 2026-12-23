@@ -31,6 +31,9 @@ struct Badge: View {
 struct SignalPlot: View {
   let d: Desk
   var expanded = false
+  var journal = false
+  var onSelect: ((Reading?) -> Void)? = nil
+  var lineColor: Color { journal ? Color(uiColor: .systemBlue) : sea }
   @Environment(\.accessibilityReduceMotion) private var quiet
   @State var cursor: Date?
   var points: [Reading] { d.hardware?.points ?? [] }
@@ -47,7 +50,7 @@ struct SignalPlot: View {
     let mark = nearest
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline) {
-        Text("蓝牙信号").font(.headline)
+        Text(journal && !expanded ? (historical ? "历史采样" : "最近 60 秒") : "蓝牙信号").font(.headline)
         Spacer()
         if let mark { Text(china(mark.id, "HH:mm:ss")).font(.caption).foregroundStyle(.secondary) }
         if historical && mark == nil && !points.isEmpty {
@@ -72,10 +75,10 @@ struct SignalPlot: View {
             )
             .foregroundStyle(
               LinearGradient(
-                colors: [sea.opacity(0.3), sea.opacity(0.01)], startPoint: .top, endPoint: .bottom))
+                colors: [lineColor.opacity(0.3), lineColor.opacity(0.01)], startPoint: .top, endPoint: .bottom))
             LineMark(x: .value("时间", pt.id), y: .value("信号", pt.value)).lineStyle(
               StrokeStyle(lineWidth: 2, lineJoin: .round)
-            ).foregroundStyle(sea)
+            ).foregroundStyle(lineColor)
           }
           if d.rules != nil && (!expanded || (d.rules?.quick == false && d.rules?.wake == true)) {
             RuleMark(y: .value("亮屏", level)).foregroundStyle(.blue.opacity(0.65)).lineStyle(
@@ -89,7 +92,7 @@ struct SignalPlot: View {
             if mark != nil {
               RuleMark(x: .value("选中", p.id)).foregroundStyle(.secondary.opacity(0.55))
             }
-            PointMark(x: .value("时间", p.id), y: .value("信号", p.value)).foregroundStyle(sea)
+            PointMark(x: .value("时间", p.id), y: .value("信号", p.value)).foregroundStyle(lineColor)
               .symbolSize(52)
           }
         }.chartXScale(domain: top.addingTimeInterval(-60)...top).chartYScale(domain: -110 ... -25)
@@ -103,7 +106,7 @@ struct SignalPlot: View {
           .animation(
             quiet || expanded || cursor != nil ? nil : .easeInOut(duration: 0.3), value: top)
         HStack {
-          Text(historical ? "上段 · " + china(top, "MM-dd HH:mm:ss") : "最近 60 秒")
+          Text(historical ? "上段 · " + china(top, "MM-dd HH:mm:ss") : journal && !expanded ? china(top,"HH:mm:ss") : "最近 60 秒")
             .minimumScaleFactor(0.8).lineLimit(1)
           Spacer()
           if let r = d.rules {
@@ -116,7 +119,9 @@ struct SignalPlot: View {
           }
         }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
       }
-    }.slab()
+    }.padding(16).frame(maxWidth: .infinity)
+      .background(journal ? Journal.sky : Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 25))
+      .onChange(of: cursor) { _, _ in onSelect?(nearest) }
   }
 }
 struct EventRow: View {
@@ -124,54 +129,166 @@ struct EventRow: View {
   let last: Bool
   var compact = false
   var body: some View {
-    let hue: Color =
-      event.icon.contains("sun") ? .orange : event.icon.contains("lock") ? .indigo : sea
+
+    let code = event.icon
+    let fill = code.contains("sun") ? Journal.orange : code.contains("lock.open") ? Journal.mint :
+      code.contains("lock") ? Journal.lavender : code.contains("walk") ? Journal.orange : Journal.sky
     HStack(spacing: 12) {
-      ZStack(alignment: .bottom) {
-        if !last && !compact {
-          Rectangle().fill(hue.opacity(0.25)).frame(width: 1, height: 25).offset(y: 12)
-        }
-        Image(systemName: event.icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(
-          hue
-        ).frame(width: 28, height: 28).background(
-          Color(uiColor: .secondarySystemGroupedBackground), in: Circle()
-        ).padding(.vertical, compact ? 5 : 8)
-      }
+      Image(systemName: code).font(.system(size: 15, weight: .medium))
+        .frame(width: 36, height: 36).background(fill, in: RoundedRectangle(cornerRadius: 12))
       Text(event.title).font(.subheadline.weight(.medium))
-      Spacer()
-      Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(
-        .secondary)
-    }.overlay(alignment: .bottom) { if compact && !last { Divider().padding(.leading, 40) } }
+      Spacer(minLength: 4)
+      Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+    }.frame(minHeight: compact ? 53 : 55).contentShape(Rectangle())
+      .overlay(alignment: .bottom) { if !last { Divider().padding(.leading, 48).opacity(0.55) } }
+  }
+}
+
+enum Journal {
+  static func paper(_ light: Int, _ dark: Int) -> Color {
+    Color(uiColor: UIColor { trait in
+      let c = trait.userInterfaceStyle == .dark ? dark : light
+      return UIColor(red: CGFloat(c >> 16)/255, green: CGFloat((c >> 8) & 255)/255,
+                     blue: CGFloat(c & 255)/255, alpha: 1)
+    })
+  }
+  static let lime = paper(0xC2EFA6,0x214330)
+  static let mint = paper(0xDDF7CA,0x244931)
+  static let sky = paper(0xC3E3FF,0x193A58)
+  static let orange = paper(0xFFD0B4,0x593527)
+  static let lavender = paper(0xE2DBFF,0x3D325C)
+  static let ink = paper(0x10271F,0xF0F9F3)
+}
+
+struct StickerArrival: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var quiet
+  @State private var landed = false
+  var delay: Double = 0.06
+  func body(content: Content) -> some View {
+    content.rotationEffect(.degrees(landed || quiet ? 0 : -11), anchor: .bottom)
+      .scaleEffect(landed || quiet ? 1 : 0.76, anchor: .bottom)
+      .offset(y: landed || quiet ? 0 : 9)
+      .onAppear {
+        withAnimation(quiet ? nil : .spring(duration: 0.52, bounce: 0.32).delay(delay)) {
+          landed = true
+        }
+      }.onDisappear { landed = false }
+  }
+}
+
+struct JournalSignal: View {
+  let d: Desk
+  @State private var details = false
+  @Namespace private var zoom
+  @Environment(\.accessibilityReduceMotion) private var quiet
+  var body: some View {
+    let points = d.hardware?.points ?? []
+    let old = !d.connected || !d.recent || d.signal == nil
+    let end = old ? (points.last?.id ?? d.stamp) : d.stamp
+    let value = old ? points.last?.value : d.signal
+    Button { details = true } label: {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("蓝牙信号").font(.subheadline.weight(.medium))
+        Text(value.map { "\($0) dBm" } ?? "暂无采样").font(.title3.weight(.medium))
+          .monospacedDigit().contentTransition(.numericText()).animation(quiet ? nil : .snappy, value: value)
+        if !points.isEmpty {
+          Canvas { ctx, size in
+            func y(_ n: Int) -> CGFloat { size.height * min(1,max(0,CGFloat(-25-n)/85)) }
+            var path = Path()
+            let blue = Journal.paper(0x135DB9,0x83C5FF)
+            var start: CGPoint?
+            for pt in points {
+              let p = CGPoint(x: size.width * (1 + pt.id.timeIntervalSince(end)/60), y: y(pt.value))
+              if start == nil { path.move(to: p); start = p } else { path.addLine(to: p) }
+            }
+            if let a = start, let b = path.currentPoint {
+              var area = path
+              area.addLine(to: CGPoint(x: b.x, y: size.height))
+              area.addLine(to: CGPoint(x: a.x, y: size.height)); area.closeSubpath()
+              ctx.fill(area, with: .linearGradient(Gradient(colors: [blue.opacity(0.32), blue.opacity(0)]), startPoint: .zero, endPoint: CGPoint(x: 0,y: size.height)))
+              if let r = d.rules {
+                for (threshold, color) in [(r.level,blue),(r.far,Color.orange)] {
+                  var guide = Path(); guide.move(to: CGPoint(x: 0,y: y(threshold)))
+                  guide.addLine(to: CGPoint(x: size.width,y: y(threshold)))
+                  ctx.stroke(guide,with: .color(color),style: StrokeStyle(lineWidth: 1,dash:[3,3]))
+                }
+              }
+              ctx.stroke(path,with: .color(blue),style: StrokeStyle(lineWidth: 1.65,lineJoin:.round))
+              ctx.fill(Path(ellipseIn: CGRect(x:b.x-3,y:b.y-3,width:6,height:6)),with:.color(blue))
+            }
+          }.padding(.horizontal,3).frame(height: 52).clipped()
+        } else { Spacer(minLength: 12) }
+        Text(old ? "上次 · " + china(end,"MM-dd HH:mm") : "最近 60 秒").font(.caption2).foregroundStyle(.secondary)
+      }.lineLimit(1).minimumScaleFactor(0.72).padding(15)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(Journal.sky,in:RoundedRectangle(cornerRadius:25))
+    }.buttonStyle(Press()).matchedTransitionSource(id:"signal",in:zoom)
+      .sheet(isPresented:$details) {
+        NavigationStack {
+          ScrollView {
+            SignalPlot(d:d,expanded:true,journal:true).padding()
+          }.navigationTitle("蓝牙信号").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { details = false } }
+        }.presentationDetents([.medium,.large]).journalZoom("signal", zoom, quiet)
+      }
+  }
+}
+extension View {
+  @ViewBuilder func journalZoom<T: Hashable>(_ id: T, _ space: Namespace.ID, _ quiet: Bool) -> some View {
+    if quiet { self } else { self.navigationTransition(.zoom(sourceID:id,in:space)) }
   }
 }
 struct TodayCard: View {
   let day: DeskDay
   @State private var details = false
-  var duration: String {
-    DeskDay.duration(day.current.map { day.end.timeIntervalSince($0) } ?? day.total)
-  }
+  @Namespace private var zoom
+  @Environment(\.accessibilityReduceMotion) private var quiet
   var body: some View {
-    Button {
-      details = true
-    } label: {
-      VStack(spacing: 9) {
-        HStack {
-          Text("今日工位").font(.headline)
-          Spacer()
-          Text("查看详情").font(.subheadline)
-          Image(systemName: "chevron.right").font(.caption)
+    Button { details = true } label: {
+      VStack(alignment:.leading,spacing:6) {
+        Text("今日在座").font(.subheadline.weight(.medium))
+        Text(DeskDay.duration(day.total)).font(.title3.weight(.medium)).monospacedDigit()
+          .lineLimit(1).minimumScaleFactor(0.68).contentTransition(.numericText())
+        Text("离开 \(day.spans.filter { !$0.seated }.count) 次").font(.caption).foregroundStyle(.secondary)
+        Spacer(minLength:12)
+        Text("查看详情 ›").font(.caption.weight(.medium))
+      }.padding(15).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(Journal.orange,in:RoundedRectangle(cornerRadius:25))
+        .overlay(alignment:.bottomTrailing) {
+          Image("JournalChair").resizable().scaledToFit().frame(width:78).modifier(StickerArrival(delay: 0.12)).padding(3).accessibilityHidden(true)
         }
-        ViewThatFits(in: .horizontal) {
-          HStack {
-            elapsed
-            Spacer()
-            last
-          }
-          VStack(alignment: .leading) {
-            elapsed
-            last
-          }.frame(maxWidth: .infinity, alignment: .leading)
-        }
+    }.buttonStyle(Press()).matchedTransitionSource(id:"today",in:zoom)
+      .sheet(isPresented:$details) {
+        NavigationStack {
+          List {
+            Section {
+              VStack(alignment:.leading,spacing:12) {
+                HStack {
+                  VStack(alignment:.leading,spacing:8) {
+                    Text("累计在座").font(.subheadline)
+                    Text(DeskDay.duration(day.total)).font(.title2.weight(.medium))
+                    if let current = day.current { Text("本次 " + DeskDay.duration(day.end.timeIntervalSince(current))).font(.caption) }
+                  }
+                  Spacer()
+                  Image("JournalChair").resizable().scaledToFit().frame(width:92).modifier(StickerArrival())
+                }
+                timeline
+              }.padding(.vertical,6)
+            }.listRowBackground(Journal.orange)
+            Section {
+              ForEach(day.spans.reversed()) { span in
+                LabeledContent(span.seated ? "在座" : "离开",value:china(span.start,"HH:mm:ss")+" – "+china(span.end,"HH:mm:ss"))
+                  .font(.subheadline.monospacedDigit())
+              }
+            } footer: {
+              Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
+            }
+          }.navigationTitle("今日工位").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { details = false } }
+        }.journalZoom("today",zoom,quiet)
+      }
+  }
+  @ViewBuilder private var timeline: some View {
         if day.spans.isEmpty {
           Text("暂无可确认的在座或离开记录").font(.caption).foregroundStyle(.secondary)
         } else {
@@ -199,38 +316,5 @@ struct TodayCard: View {
             Text(china(day.end))
           }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-      }.slab(14).foregroundStyle(.primary)
-    }.buttonStyle(.plain)
-      .sheet(isPresented: $details) {
-        NavigationStack {
-          List {
-            Section {
-              LabeledContent("累计在座", value: DeskDay.duration(day.total))
-              ForEach(day.spans.reversed()) { span in
-                LabeledContent(
-                  span.seated ? "在座" : "离开",
-                  value: china(span.start, "HH:mm:ss") + " – " + china(span.end, "HH:mm:ss"))
-              }
-            } footer: {
-              Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
-            }
-          }.navigationTitle("今日工位").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { details = false } }
-        }.presentationDetents([.medium, .large])
-      }
-  }
-  var elapsed: some View {
-    HStack {
-      Text(day.current == nil ? "累计在座" : "本次在座").foregroundStyle(.secondary)
-      Text(duration).foregroundStyle(sea)
-    }
-    .font(.subheadline).fixedSize()
-  }
-  @ViewBuilder var last: some View {
-    if let span = day.lastAway {
-      Text("上次离开 " + china(span.start) + " – " + china(span.end)).font(.caption).foregroundStyle(
-        .secondary
-      ).fixedSize()
-    }
   }
 }
