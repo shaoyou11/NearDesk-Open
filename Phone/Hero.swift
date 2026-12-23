@@ -331,3 +331,119 @@ struct TodayCard: View {
         }
   }
 }
+
+struct ClassicEventRow: View {
+  let event: Moment
+  let last: Bool
+  var compact = false
+  var body: some View {
+    let hue: Color =
+      event.icon.contains("sun") ? .orange : event.icon.contains("lock") ? .indigo : sea
+    HStack(spacing: 12) {
+      ZStack(alignment: .bottom) {
+        if !last && !compact {
+          Rectangle().fill(hue.opacity(0.25)).frame(width: 1, height: 25).offset(y: 12)
+        }
+        Image(systemName: event.icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(
+          hue
+        ).frame(width: 28, height: 28).background(
+          Color(uiColor: .secondarySystemGroupedBackground), in: Circle()
+        ).padding(.vertical, compact ? 5 : 8)
+      }
+      Text(event.title).font(.subheadline.weight(.medium))
+      Spacer()
+      Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(
+        .secondary)
+    }.overlay(alignment: .bottom) { if compact && !last { Divider().padding(.leading, 40) } }
+  }
+}
+struct ClassicTodayCard: View {
+  let day: DeskDay
+  @State private var details = false
+  var duration: String {
+    DeskDay.duration(day.current.map { day.end.timeIntervalSince($0) } ?? day.total)
+  }
+  var body: some View {
+    Button {
+      details = true
+    } label: {
+      VStack(spacing: 9) {
+        HStack {
+          Text("今日工位").font(.headline)
+          Spacer()
+          Text("查看详情").font(.subheadline)
+          Image(systemName: "chevron.right").font(.caption)
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack {
+            elapsed
+            Spacer()
+            last
+          }
+          VStack(alignment: .leading) {
+            elapsed
+            last
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if day.spans.isEmpty {
+          Text("暂无可确认的在座或离开记录").font(.caption).foregroundStyle(.secondary)
+        } else {
+          GeometryReader { g in
+            let scale = g.size.width / max(1, day.end.timeIntervalSince(day.start))
+            ZStack(alignment: .leading) {
+              Capsule().fill(.secondary.opacity(0.13))
+              ForEach(day.spans) { span in
+                RoundedRectangle(cornerRadius: 3)
+                  .fill(
+                    span.seated
+                      ? (span.start == day.current.map { max(day.start, $0) }
+                        ? Color.accentColor : sea) : Color.secondary.opacity(0.23)
+                  )
+                  .frame(width: max(1, scale * span.end.timeIntervalSince(span.start)))
+                  .offset(x: scale * span.start.timeIntervalSince(day.start))
+              }
+            }.clipShape(Capsule())
+          }.frame(height: 11).accessibilityHidden(true)
+          HStack {
+            Text(china(day.start))
+            Spacer()
+            Text(china(day.start.addingTimeInterval(day.end.timeIntervalSince(day.start) / 2)))
+            Spacer()
+            Text(china(day.end))
+          }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+      }.slab(14).foregroundStyle(.primary)
+    }.buttonStyle(.plain)
+      .sheet(isPresented: $details) {
+        NavigationStack {
+          List {
+            Section {
+              LabeledContent("累计在座", value: DeskDay.duration(day.total))
+              ForEach(day.spans.reversed()) { span in
+                LabeledContent(
+                  span.seated ? "在座" : "离开",
+                  value: china(span.start, "HH:mm:ss") + " – " + china(span.end, "HH:mm:ss"))
+              }
+            } footer: {
+              Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
+            }
+          }.navigationTitle("今日工位").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { details = false } }
+        }.presentationDetents([.medium, .large])
+      }
+  }
+  var elapsed: some View {
+    HStack {
+      Text(day.current == nil ? "累计在座" : "本次在座").foregroundStyle(.secondary)
+      Text(duration).foregroundStyle(sea)
+    }
+    .font(.subheadline).fixedSize()
+  }
+  @ViewBuilder var last: some View {
+    if let span = day.lastAway {
+      Text("上次离开 " + china(span.start) + " – " + china(span.end)).font(.caption).foregroundStyle(
+        .secondary
+      ).fixedSize()
+    }
+  }
+}

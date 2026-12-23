@@ -52,6 +52,7 @@ struct DockScroll: ViewModifier {
 struct DeskDock: View {
   @Binding var tab: Int
   @Binding var folded: Bool
+  let classicTint: Color?
   @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.46, bounce: 0.10)))
   private var drag: CGFloat?
   @State private var barWidth: CGFloat = 348
@@ -79,7 +80,7 @@ struct DeskDock: View {
           }
         } label: {
           VStack(spacing: 3) {
-            DockMark(index: i, selected: selected, replay: replay)
+            DockMark(index: i, selected: selected, classicTint: classicTint, replay: replay)
               .frame(width: 24, height: 24)
             if !compact {
               Text(titles[i]).font(.caption2.weight(selected ? .bold : .medium))
@@ -88,7 +89,7 @@ struct DeskDock: View {
           }
           .frame(maxWidth: .infinity).frame(height: 52).contentShape(Capsule())
         }
-        .buttonStyle(Press()).foregroundStyle(Journal.ink).accessibilityLabel(
+        .buttonStyle(Press()).foregroundStyle(classicTint == nil ? Journal.ink : Color.primary).accessibilityLabel(
           compact ? "展开导航，当前为" + titles[i] : titles[i]
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -97,7 +98,7 @@ struct DeskDock: View {
         .allowsHitTesting(!compact || selected).accessibilityHidden(compact && !selected)
       }
     }
-    .foregroundStyle(Journal.ink)
+    .foregroundStyle(classicTint == nil ? Journal.ink : Color.primary)
     .onGeometryChange(for: CGFloat.self) {
       $0.size.width
     } action: {
@@ -106,7 +107,7 @@ struct DeskDock: View {
     .modifier(
       DeskLens(
         position: physical, press: drag == nil ? 0 : 1, width: width,
-        compact: compact, effects: !quiet && !solid)
+        compact: compact, classic: classicTint != nil, effects: !quiet && !solid)
     )
     .contentShape(Capsule())
     .highPriorityGesture(
@@ -146,6 +147,7 @@ private struct DeskLens: AnimatableModifier {
   var press: CGFloat
   let width: CGFloat
   let compact: Bool
+  let classic: Bool
   let effects: Bool
   var animatableData: AnimatablePair<CGFloat, CGFloat> {
     get { .init(position, press) }
@@ -168,8 +170,8 @@ private struct DeskLens: AnimatableModifier {
       )
       .background {
         if !compact {
-          Capsule().fill(Journal.paper(0xD6F4C3, 0x22533D))
-            .overlay { Capsule().fill(Color.green.opacity(0.12 * Double(lift))) }
+          Capsule().fill(classic ? Color.primary.opacity(0.15 + 0.065 * Double(lift)) : Journal.paper(0xD6F4C3, 0x22533D))
+            .overlay { Capsule().fill(Color.green.opacity(classic ? 0 : 0.12 * Double(lift))) }
             .overlay { Capsule().strokeBorder(.white.opacity(0.58 * Double(lift)), lineWidth: 1) }
             .frame(width: lens.width, height: lens.height).position(center)
             .allowsHitTesting(false)
@@ -192,8 +194,9 @@ private struct DockMaterial: ViewModifier {
 private struct DockMark: View {
   let index: Int
   let selected: Bool
-  private var tint: Color { Journal.paper(0x74DFA4, 0x146D4A) }
-  private var ink: Color { selected ? Journal.paper(0x217653, 0xB8F4CD) : Journal.ink }
+  let classicTint: Color?
+  private var tint: Color { classicTint ?? Journal.paper(0x74DFA4, 0x146D4A) }
+  private var ink: Color { classicTint != nil ? Color.primary : selected ? Journal.paper(0x217653, 0xB8F4CD) : Journal.ink }
   let replay: Int
   @Environment(\.accessibilityReduceMotion) private var quiet
   @Environment(\.colorScheme) private var scheme
