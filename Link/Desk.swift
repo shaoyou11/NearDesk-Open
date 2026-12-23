@@ -54,7 +54,16 @@ struct SecurityPlan: Codable, Equatable, Identifiable {
     return String(format: "%04d-%02d-%02d", v.year!, v.month!, v.day!)
   }
 }
+struct AccessoryCharge: Codable, Identifiable {
+  let id: String
+  let type: String
+  let percent: Int?
+  let millivolts: Int?
+  let sampled: Date
+}
+
 struct MacVitals: Codable {
+  var batteries: [AccessoryCharge]? = nil
   let sampled: Date
   let cpu, gpu: Double?
   let cores: Int

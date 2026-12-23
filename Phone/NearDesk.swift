@@ -586,117 +586,161 @@ private struct MachineSheet: View {
     return bytes < 1e6
       ? String(format: "%.1f KB/s", bytes / 1e3) : String(format: "%.2f MB/s", bytes / 1e6)
   }
-  private func gauge(_ label: String, _ value: Double?, _ color: Color) -> some View {
-    VStack(spacing: 9) {
-      ZStack {
-        Circle().stroke(color.opacity(0.12), lineWidth: 8)
-        Circle().trim(from: 0, to: min(1, max(0, (value ?? 0) / 100)))
-          .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-          .rotationEffect(.degrees(-90))
-          .animation(quiet ? nil : .easeOut(duration: 0.42), value: value)
-        Text(value.map { "\(Int($0.rounded()))%" } ?? "—")
-          .font(.system(.title3, design: .rounded).monospacedDigit())
-          .contentTransition(.numericText()).minimumScaleFactor(0.65).lineLimit(1)
-      }.frame(maxWidth: 94).aspectRatio(1, contentMode: .fit).padding(5)
-      Text(label).font(.subheadline)
-    }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+  @Environment(\.dynamicTypeSize) private var size
+  private var layout: AnyLayout {
+    size.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+      : AnyLayout(HStackLayout(spacing: 16))
   }
-  private func metric(_ name: String, _ icon: String, _ value: String) -> some View {
-    LabeledContent {
-      Text(value).monospacedDigit()
-    } label: {
-      Label(name, systemImage: icon)
-    }.font(.subheadline).padding(.vertical, 4)
+  private func bar(_ icon: String, _ title: String, _ value: String, _ fraction: Double?)
+    -> some View
+  {
+    HStack(spacing: 12) {
+      Image(systemName: icon).foregroundStyle(.tint).frame(width: 22)
+      VStack(spacing: 7) {
+        LabeledContent(title, value: value).font(.subheadline.monospacedDigit())
+          .contentTransition(.numericText())
+        if let fraction {
+          ProgressView(value: min(1, max(0, fraction))).accessibilityHidden(true)
+            .animation(quiet ? nil : .easeOut(duration: 0.32), value: fraction)
+        }
+      }
+    }.accessibilityElement(children: .combine)
   }
-  private func speed(_ label: String, _ icon: String, _ bytes: Double?) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Label(label, systemImage: icon).font(.caption).foregroundStyle(.secondary)
-      Text(rate(bytes)).font(.system(.title3, design: .rounded).monospacedDigit())
-        .lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
-    }.frame(maxWidth: .infinity, alignment: .leading)
+  private func stat(_ icon: String, _ label: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 5) {
+        Image(systemName: icon).foregroundStyle(.tint)
+        Text(label).foregroundStyle(.secondary)
+      }.font(.footnote)
+      Text(value).font(.system(.title3, design: .rounded).monospacedDigit())
+        .lineLimit(1).minimumScaleFactor(0.72).contentTransition(.numericText())
+    }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+  }
+  private func summary(_ v: MacVitals) -> some View {
+    VStack(spacing: 17) {
+      HStack(spacing: 14) {
+        if desk.name.localizedCaseInsensitiveContains("mac mini") {
+          Image("Mini2024").resizable().scaledToFit().frame(width: 72, height: 62)
+            .shadow(color: .black.opacity(0.14), radius: 2, y: 2).accessibilityHidden(true)
+        } else {
+          Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(.tint)
+        }
+        VStack(alignment: .leading, spacing: 5) {
+          Text(desk.name).font(.headline)
+          Text(v.system).font(.subheadline.monospacedDigit()).foregroundStyle(.tint)
+        }
+        Spacer(minLength: 0)
+        VStack(alignment: .trailing, spacing: 5) {
+          Text(desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样时间" : "历史快照")
+            .foregroundStyle(.secondary)
+          Text(
+            china(
+              v.sampled,
+              SecurityPlan.key(v.sampled) == SecurityPlan.key(Date()) ? "HH:mm:ss" : "MM-dd HH:mm"))
+        }.font(.caption.monospacedDigit())
+      }
+      Divider()
+      bar(
+        "cpu", "CPU · \(v.cores) 核", v.cpu.map { String(format: "%.0f%%", $0) } ?? "—",
+        v.cpu.map { $0 / 100 })
+      bar(
+        "square.3.layers.3d", "GPU", v.gpu.map { String(format: "%.0f%%", $0) } ?? "—",
+        v.gpu.map { $0 / 100 })
+      if let used = v.memoryUsed, v.memoryTotal > 0 {
+        bar(
+          "memorychip", "内存 · " + String(format: "%.0f%%", 100 * Double(used) / Double(v.memoryTotal)),
+          String(
+            format: "%.1f / %.0f GB", Double(used) / 1_073_741_824,
+            Double(v.memoryTotal) / 1_073_741_824), Double(used) / Double(v.memoryTotal))
+      }
+      if let free = v.available, let total = v.capacity, total > 0 {
+        bar(
+          "internaldrive", "磁盘 · " + String(format: "%.0f%%", max(0, 100 - 100 * Double(free) / Double(total))),
+          "可用 " + ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " / "
+            + ByteCountFormatter.string(fromByteCount: total, countStyle: .file),
+          1 - Double(free) / Double(total))
+      }
+    }.slab(18)
+  }
+  private func environment(_ v: MacVitals) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      layout {
+        stat("arrow.down.circle", "下载", rate(v.incoming))
+        stat("arrow.up.circle", "上传", rate(v.outgoing))
+      }
+      Divider()
+      layout {
+        let state = [0: "正常", 1: "略高", 2: "较高", 3: "严重"][v.thermal] ?? "未知"
+        stat(
+          "thermometer.medium", v.pmu == nil ? "系统热状态" : "PMU · " + state,
+          v.pmu.map { String(format: "%.1f °C", $0) } ?? state)
+        stat(
+          "clock", "开机时长",
+          (v.uptime >= 86400 ? "\(v.uptime/86400) 天 " : "")
+            + "\(v.uptime/3600%24) 时 \(v.uptime/60%60) 分")
+      }
+      if let h = desk.hardware, !h.screen.isEmpty, !h.resolution.isEmpty, h.resolution != "正在探测" {
+        Divider()
+        LabeledContent {
+          Text(h.resolution).multilineTextAlignment(.trailing)
+        } label: {
+          Label(h.screen, systemImage: "display")
+        }.font(.footnote)
+      }
+    }.slab(18)
+  }
+  private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals) -> some View {
+    let kind = charge?.type ?? "mouse"
+    let name = ["mouse": "鼠标", "trackpad": "触控板", "audio": "耳机", "logitech": "罗技鼠标"][kind] ?? "外设"
+    let icon =
+      ["trackpad": "rectangle.and.hand.point.up.left", "audio": "headphones"][kind]
+      ?? "computermouse"
+    return HStack(spacing: 12) {
+      Image(systemName: icon).foregroundStyle(.tint).frame(width: 34, height: 34)
+        .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+      VStack(alignment: .leading, spacing: 3) {
+        Text(name).font(.subheadline)
+        if let charge, v.sampled.timeIntervalSince(charge.sampled) > 10 || !desk.recent {
+          Text("上次 " + china(charge.sampled, "MM-dd HH:mm")).font(.caption).foregroundStyle(
+            .secondary)
+        }
+      }
+      Spacer()
+      if let level = charge?.percent {
+        Text("\(level)%").monospacedDigit()
+        ProgressView(value: Double(level), total: 100).frame(width: 74).tint(
+          level <= 20 ? Color.orange : Color.accentColor
+        ).accessibilityHidden(true)
+      } else if let mv = charge?.millivolts {
+        Text(String(format: "%.2f V", Double(mv) / 1000)).monospacedDigit()
+      } else {
+        Text("暂无读数").font(.subheadline).foregroundStyle(.secondary)
+      }
+    }.accessibilityElement(children: .combine)
   }
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           if let v = desk.vitals {
-            HStack {
-              Label(v.system, systemImage: "macmini")
-                .font(.subheadline.monospacedDigit()).foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 11).padding(.vertical, 7)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
-              Spacer()
-              Text(
-                (desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样 " : "历史快照 ")
-                  + china(v.sampled, "MM-dd HH:mm:ss"))
-            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
-            VStack(spacing: 14) {
-              HStack {
-                gauge("CPU", v.cpu, .blue)
-                gauge("GPU", v.gpu, .indigo)
-                gauge(
-                  "内存", v.memoryUsed.map { 100 * Double($0) / Double(max(1, v.memoryTotal)) }, sea)
+            summary(v)
+            environment(v)
+            VStack(alignment: .leading, spacing: 14) {
+              Text("外设电量").font(.headline)
+              let items = v.batteries ?? []
+              if !items.contains(where: { $0.type == "mouse" || $0.type == "logitech" }) {
+                batteryRow(nil, v)
               }
-              Divider()
-              metric("处理器", "cpu", "\(v.cores) 核")
-              if let used = v.memoryUsed {
-                metric(
-                  "内存占用", "memorychip",
-                  String(
-                    format: "%.1f / %.0f GB", Double(used) / 1_073_741_824,
-                    Double(v.memoryTotal) / 1_073_741_824))
-              }
-              if let free = v.available, let total = v.capacity, total > 0 {
-                VStack(spacing: 6) {
-                  metric(
-                    "磁盘可用", "internaldrive",
-                    ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " / "
-                      + ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
-                  ProgressView(value: min(1, max(0, Double(free) / Double(total)))).tint(sea)
-                }
-              }
-            }.slab()
-            HStack(spacing: 18) {
-              speed("网络下载", "arrow.down.circle", v.incoming)
-              Divider()
-              speed("网络上传", "arrow.up.circle", v.outgoing)
-            }.slab()
-            VStack(spacing: 9) {
-              if let degrees = v.pmu {
-                metric("PMU 温度", "thermometer.medium", String(format: "%.1f °C", degrees))
-                Divider()
-              }
-              metric(
-                "系统热状态", "waveform.path.ecg",
-                [0: "正常", 1: "略高", 2: "较高", 3: "严重"][v.thermal] ?? "未知")
-              Divider()
-              metric(
-                "开机时长", "clock", "\(v.uptime/86400) 天 \(v.uptime/3600%24) 小时 \(v.uptime/60%60) 分")
-            }.slab()
-            if let h = desk.hardware {
-              VStack(spacing: 9) {
-                VStack(alignment: .trailing, spacing: 1) {
-                  metric("显示器", "display", h.screen.isEmpty ? "未探测" : h.screen)
-                  if !h.resolution.isEmpty {
-                    Text(h.resolution).font(.caption).foregroundStyle(.secondary)
-                      .multilineTextAlignment(.trailing)
-                  }
-                }
-                Divider()
-                metric("TouchFish III", "keyboard", h.keyboard.isEmpty ? "未连接" : h.keyboard)
-                Divider()
-                metric("ESP32-C3", "cpu", (desk.connected ? "在线" : "离线")
-                  + (desk.firmware.isEmpty ? "" : " · v" + desk.firmware))
-              }.slab()
-            }
+              ForEach(items) { charge in batteryRow(charge, v) }
+            }.slab(18)
           } else {
             ContentUnavailableView(
-              "暂无运行快照", systemImage: "macmini", description: Text("请确认 Mac 端已更新至 1.7.5 或更高版本并开启联动。")
-            )
+              "暂无运行快照", systemImage: "macmini", description: Text("请确认 Mac 端已更新并开启联动。"))
           }
         }.padding()
       }.background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(desk.name).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("运行状态").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("完成") { dismiss() } }
     }
   }

@@ -65,7 +65,14 @@
         let snapshot = SystemSampler.snapshot()
         DispatchQueue.main.async {
           self.sampling = false
-          if self.defaults.bool(forKey: "phoneLink") { self.latestVitals = snapshot }
+          guard self.defaults.bool(forKey: "phoneLink") else { return }
+          var updated = snapshot
+          let current = snapshot.batteries ?? []
+          let saved = self.latestVitals?.batteries ?? []
+          updated.batteries = current + saved.filter { prior in
+            prior.sampled.timeIntervalSinceNow > -86400 && !current.contains { $0.id == prior.id }
+          }
+          self.latestVitals = updated
         }
       }
     }
@@ -281,6 +288,7 @@
         let cached: Desk? = Sync.read(key)
         if let cached, cached.id == desk.id {
           desk.hardware = cached.hardware
+          latestVitals = cached.vitals
           if cached.hardware?.points.isEmpty == true && app.prefs.lastTrace.isEmpty {
             desk.hardware?.points = previousTrace()
           }
@@ -480,6 +488,123 @@ private func pmuTemperature() -> Double? {
   return values.isEmpty ? nil : values.reduce(0,+) / Double(values.count)
 }
 
+private final class ReceiverMeter {
+  var packets = [[UInt8]]()
+  func read() -> [AccessoryCharge] {
+    let match = IOServiceMatching("IOHIDDevice") as NSMutableDictionary
+    match["VendorID"] = 0x046d
+    match["ProductID"] = 0xc52b
+    match["PrimaryUsagePage"] = 0xff00
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, match)
+    guard service != 0 else { return [] }
+    defer { IOObjectRelease(service) }
+    guard let device = IOHIDDeviceCreate(nil, service),
+      IOHIDDeviceOpen(device, 0) == kIOReturnSuccess
+    else { return [] }
+    let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    let loop = CFRunLoopGetCurrent()!
+    IOHIDDeviceScheduleWithRunLoop(device, loop, CFRunLoopMode.defaultMode.rawValue)
+    IOHIDDeviceRegisterInputReportCallback(
+      device, buf, 64,
+      { ctx, status, _, _, _, bytes, n in
+        guard let ctx, status == kIOReturnSuccess, n >= 7, n <= 64 else { return }
+        let target = Unmanaged<ReceiverMeter>.fromOpaque(ctx).takeUnretainedValue()
+        target.packets.append(Array(UnsafeBufferPointer(start: bytes, count: n)))
+      }, Unmanaged.passUnretained(self).toOpaque())
+    defer {
+      IOHIDDeviceUnscheduleFromRunLoop(device, loop, CFRunLoopMode.defaultMode.rawValue)
+      IOHIDDeviceClose(device, 0)
+      buf.deallocate()
+    }
+    func ask(_ slot: UInt8, _ index: UInt8, _ fn: UInt8, _ a: UInt8 = 0, _ b: UInt8 = 0) -> [UInt8]?
+    {
+      packets.removeAll()
+      let command: [UInt8] = [16, slot, index, slot == 255 ? fn : fn | 0x0d, a, b, 0]
+      guard IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 16, command, 7) == kIOReturnSuccess
+      else { return nil }
+      let until = ProcessInfo.processInfo.systemUptime + 0.22
+      while ProcessInfo.processInfo.systemUptime < until {
+        CFRunLoopRunInMode(.defaultMode, 0.02, true)
+        for r in packets where r[1] == slot {
+          if r[2] == index && r[3] == command[3] { return Array(r.dropFirst(4)) }
+          if (r[2] == 0x8f || r[2] == 0xff) && r[3] == index && r[4] == command[3] { return nil }
+        }
+      }
+      return nil
+    }
+    var levels = [AccessoryCharge]()
+    // Query the Unifying receiver's mouse slots only. No pairing or configuration writes.
+    for slot: UInt8 in 1...6 {
+      guard let info = ask(255, 0x83, 0xb5, 0x1f + slot), info.count > 7, info[7] & 15 == 2 else {
+        continue
+      }
+      let id = "mouse-\(slot)"
+      for code: UInt8 in [4, 0, 1] {
+        guard let reply = ask(slot, 0, 0, 16, code) else { break }
+        guard let index = reply.first, index > 0, index < 0x80,
+          let report = ask(slot, index, code == 4 ? 16 : 0)
+        else { continue }
+        if code == 1 {
+          let mv = Int(report[0]) * 256 + Int(report[1])
+          if (2000...5000).contains(mv) {
+            levels.append(
+              AccessoryCharge(
+                id: id, type: "logitech", percent: nil, millivolts: mv, sampled: Date()))
+          }
+        } else if (1...100).contains(report[0]) {
+          levels.append(
+            AccessoryCharge(
+              id: id, type: "logitech", percent: Int(report[0]), millivolts: nil, sampled: Date()))
+          break
+        }
+      }
+    }
+    return levels
+  }
+}
+
+private enum BatteryReader {
+  static func current() -> [AccessoryCharge] {
+    var result = ReceiverMeter().read()
+    var iterator: io_iterator_t = 0
+    guard
+      IOServiceGetMatchingServices(
+        kIOMainPortDefault, IOServiceMatching("IOHIDEventService"), &iterator) == KERN_SUCCESS
+    else { return result }
+    defer { IOObjectRelease(iterator) }
+    while true {
+      let entry = IOIteratorNext(iterator)
+      if entry == 0 { break }
+      defer { IOObjectRelease(entry) }
+      func property(_ key: String) -> AnyObject? {
+        IORegistryEntryCreateCFProperty(entry, key as CFString, nil, 0)?.takeRetainedValue()
+      }
+      guard let level = (property("BatteryPercent") as? NSNumber)?.intValue,
+        (0...100).contains(level)
+      else { continue }
+      let name = (property("Product") as? String ?? "").lowercased()
+      let usage = (property("PrimaryUsage") as? NSNumber)?.intValue
+      let type: String
+      if name.contains("keyboard") || usage == 6 {
+        continue
+      } else if name.contains("trackpad") {
+        type = "trackpad"
+      } else if name.contains("mouse") || usage == 2 {
+        type = "mouse"
+      } else if name.contains("headphone") || name.contains("airpods") {
+        type = "audio"
+      } else {
+        continue
+      }
+      if !result.contains(where: { $0.id == type }) {
+        result.append(
+          AccessoryCharge(id: type, type: type, percent: level, millivolts: nil, sampled: Date()))
+      }
+    }
+    return result
+  }
+}
+
 private enum SystemSampler {
   private static func ticks() -> [UInt32]? {
     let host = mach_host_self()
@@ -561,7 +686,7 @@ private enum SystemSampler {
     let disk = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(
       forKeys: [.volumeAvailableCapacityForImportantUsageKey,.volumeTotalCapacityKey])
     let os = system.operatingSystemVersion
-    return MacVitals(sampled:Date(),cpu:cpu,gpu:gpu(),cores:system.activeProcessorCount,
+    return MacVitals(batteries: BatteryReader.current(), sampled:Date(),cpu:cpu,gpu:gpu(),cores:system.activeProcessorCount,
       memoryUsed:memory(),memoryTotal:system.physicalMemory,
       available:disk?.volumeAvailableCapacityForImportantUsage,capacity:disk?.volumeTotalCapacity.map(Int64.init),
       incoming:found ? down : nil,outgoing:found ? up : nil,pmu:pmuTemperature(),

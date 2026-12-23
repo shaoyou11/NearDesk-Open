@@ -30,7 +30,16 @@ import Foundation
     desk.vitals = MacVitals(sampled: desk.stamp, cpu: 20, gpu: nil, cores: 10,
       memoryUsed: 1234, memoryTotal: 8192, available: nil, capacity: nil, incoming: 0,
       outgoing: 125, pmu: nil, thermal: 0, uptime: 3600, system: "macOS")
+    let legacy = try JSONDecoder().decode(Desk.self, from: JSONEncoder().encode(desk))
+    precondition(legacy.vitals?.batteries == nil)
+    desk.vitals?.batteries = [
+      AccessoryCharge(id: "mouse", type: "mouse", percent: 0, millivolts: nil, sampled: at(1)),
+      AccessoryCharge(id: "mouse-1", type: "logitech", percent: nil, millivolts: 3850, sampled: at(2))
+    ]
     let metrics = try JSONDecoder().decode(Desk.self, from: JSONEncoder().encode(desk)).vitals
+    precondition(metrics?.batteries?.first?.percent == 0)
+    precondition(metrics?.batteries?.last?.millivolts == 3850)
+    precondition(metrics?.batteries?.last?.percent == nil)
     precondition(metrics?.cpu == 20 && metrics?.gpu == nil && metrics?.outgoing == 125)
     desk.stamp = Date().addingTimeInterval(-151)
     precondition(!desk.recent)
