@@ -79,11 +79,17 @@
     // One-time migration for an older snapshot that already lost its curve.
     // Only the chart's timestamp and strength are retained, never the log text.
     private func previousTrace() -> [Reading] {
-      guard let file = try? FileHandle(forReadingFrom: SignalTrace.file) else { return [] }
-      defer { try? file.close() }
-      guard let end = try? file.seekToEnd(),
-        (try? file.seek(toOffset: end - min(end, 32768))) != nil,
-        let bytes = try? file.read(upToCount: 32768) else { return [] }
+      func tail(_ url: URL) -> Data {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? file.close() }
+        guard let end = try? file.seekToEnd(),
+          (try? file.seek(toOffset: end - min(end, 32768))) != nil,
+          let data = try? file.read(upToCount: 32768) else { return Data() }
+        return data
+      }
+      let current = SignalTrace.file
+      let previous = current.deletingLastPathComponent().appendingPathComponent("Bluetooth.previous.log")
+      let bytes = tail(previous) + Data([10]) + tail(current)
       let clock = DateFormatter()
       clock.locale = Locale(identifier: "en_US_POSIX")
       clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
