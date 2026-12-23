@@ -102,21 +102,18 @@ struct Connected: View {
   @AppStorage("haptics") var haptics = true
   @Environment(\.accessibilityReduceMotion) var quiet
   @Environment(\.colorScheme) var scheme
-  var palette: DeskPalette { DeskPalette(fold: accent == 5, dark: scheme == .dark) }
-  var themeColors: [Color] { [sea, .indigo, .blue, .orange, .pink, palette.moss] }
-  var tint: Color { themeColors[min(5, max(0, accent))] }
-  var paper: Color { palette.paper }
-  private var pageBackground: Color { accent == 5 ? paper : scheme == .dark ? .black : mist }
+  var themeColors: [Color] { [sea, .indigo, .blue, .orange, .pink] }
+  var themeIndex: Int { themeColors.indices.contains(accent) ? accent : 0 }
+  var tint: Color { themeColors[themeIndex] }
   private var actionGradient: LinearGradient {
     let colors: [[Color]] = [
       [Color(red:0, green:0.51, blue:0.49), Color(red:0, green:0.36, blue:0.41)],
       [Color(red:0.37, green:0.34, blue:0.82), Color(red:0.27, green:0.21, blue:0.69)],
       [Color(red:0.04, green:0.43, blue:0.89), Color(red:0.16, green:0.28, blue:0.78)],
       [Color(red:0.78, green:0.35, blue:0.02), Color(red:0.66, green:0.23, blue:0.03)],
-      [Color(red:0.84, green:0.18, blue:0.4), Color(red:0.69, green:0.09, blue:0.34)],
-      [Color(red:0.35, green:0.44, blue:0.05), Color(red:0.21, green:0.29, blue:0.025)]
+      [Color(red:0.84, green:0.18, blue:0.4), Color(red:0.69, green:0.09, blue:0.34)]
     ]
-    return LinearGradient(colors: colors[min(5, max(0, accent))], startPoint: .topLeading, endPoint: .bottomTrailing)
+    return LinearGradient(colors: colors[themeIndex], startPoint: .topLeading, endPoint: .bottomTrailing)
   }
   var paired: Bool { FaceApproval.matches(d) }
   private var operation: Request? { m.pending ?? m.receipt }
@@ -174,12 +171,11 @@ struct Connected: View {
           } label: {
             Label("立即锁定", systemImage: "lock.fill")
               .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
-              .background(palette.fold ? Color(red: 0.22, green: 0.3, blue: 0.03) : navy, in: Capsule())
+              .background(navy, in: Capsule())
           }.disabled(blocked || d.secure || target != d.id)
         }.buttonStyle(Press()).font(.subheadline)
       }
       .padding(.horizontal, 20).padding(.top, 12)
-      .presentationBackground(palette.fold ? paper : Color(uiColor: .systemBackground))
       .presentationDetents([.height(textSize.isAccessibilitySize ? 190 : 132)])
       .presentationDragIndicator(.visible)
       .onChange(of: d.id) { _, _ in target = nil }
@@ -222,8 +218,6 @@ struct Connected: View {
     .sensoryFeedback(.success, trigger: m.receipt?.id) { _, id in haptics && id != nil }
     .onChange(of: tab) { folded = false; unlockHint = nil }
     .tint(tint)
-    .environment(\.deskPalette, palette)
-    .foregroundStyle(palette.text)
     .sensoryFeedback(.selection, trigger: tab) { _, _ in haptics }
     .sensoryFeedback(.selection, trigger: filter) { _, _ in haptics }
     .sensoryFeedback(.impact(weight: .light), trigger: refreshed) { _, _ in haptics }
@@ -261,7 +255,7 @@ struct Connected: View {
                   refresh()
                 } label: {
                   Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: refreshed)
-                    .frame(width: 42, height: 42).background(palette.fold ? palette.card : Color(uiColor: .systemBackground), in: Circle())
+                    .frame(width: 42, height: 42).background(.background, in: Circle())
                 }.accessibilityLabel("同步快照")
               }
             }
@@ -273,7 +267,7 @@ struct Connected: View {
           content()
         }.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 98)
           .offset(y: index == 0 ? -pullDistance : 0)
-      }.background(pageBackground).modifier(
+      }.background(scheme == .dark ? Color.black : mist).modifier(
         OtherRefresh(enabled: index != 0, refresh: refresh)
       )
       .toolbar(.hidden, for: .tabBar)
@@ -320,7 +314,7 @@ struct Connected: View {
             }
               .overlay {
                 if !quiet {
-                  Circle().stroke((palette.fold ? tint : Color.blue).opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
+                  Circle().stroke(.blue.opacity(ripple ? 0 : 0.35), lineWidth: 1.5)
                     .scaleEffect(ripple ? 1.55 : 0.75).opacity(ripple ? 1 : 0)
                     .allowsHitTesting(false)
                 }
@@ -332,9 +326,9 @@ struct Connected: View {
           .matchedTransitionSource(id: d.id, in: machineZoom)
           .sheet(isPresented: $showMachine) {
             if quiet {
-              MachineSheet(background: accent == 5 ? paper : Color(uiColor: .systemGroupedBackground), desk: d).tint(tint)
+              MachineSheet(desk: d).tint(tint)
             } else {
-              MachineSheet(background: accent == 5 ? paper : Color(uiColor: .systemGroupedBackground), desk: d).tint(tint).navigationTransition(.zoom(sourceID: d.id, in: machineZoom))
+              MachineSheet(desk: d).tint(tint).navigationTransition(.zoom(sourceID: d.id, in: machineZoom))
             }
           }
           VStack(alignment: .leading, spacing: 4) {
@@ -490,7 +484,7 @@ struct Connected: View {
           HStack {
             Text(day + " · 北京时间").foregroundStyle(.secondary)
             Spacer()
-            Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(palette.signal).monospacedDigit()
+            Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(sea).monospacedDigit()
           }.font(.caption.weight(.medium)).padding(.horizontal, 3)
         }
         rows(groups[day] ?? [])
@@ -501,7 +495,6 @@ struct Connected: View {
 
 
 private struct HistoryCalendar: View {
-  @Environment(\.deskPalette) private var palette
   let days: Set<Date>
   let selected: String?
   let tint: Color
@@ -563,7 +556,7 @@ private struct HistoryCalendar: View {
             .contentShape(Rectangle())
         }
       }.font(.callout).buttonStyle(Press()).padding(12).frame(width: 316)
-        .presentationBackground(palette.fold ? palette.paper : Color(.systemBackground))
+        .presentationBackground(Color(.systemBackground))
         .presentationCompactAdaptation(.popover)
     }
   }
@@ -585,7 +578,7 @@ private struct HistoryCalendar: View {
     let available = days.contains(date)
     return Button { choose(key) } label: {
       Text(String(number)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        .foregroundStyle(active ? (palette.fold && palette.dark ? Color.black : Color.white) : available ? tint : Color.secondary.opacity(0.5))
+        .foregroundStyle(active ? Color.white : available ? tint : Color.secondary.opacity(0.5))
         .frame(maxWidth: .infinity).frame(height: 38)
         .background(Circle().fill(tint.opacity(active ? 1 : available ? 0.1 : 0)).padding(2))
         .contentShape(Rectangle())
@@ -666,7 +659,7 @@ extension Connected {
                 ? 0
                 : feedback == .idle ? min(1, pullDistance / threshold) * 250 : 0)
           )
-          .frame(width: 42, height: 42).background(palette.fold ? palette.card : Color(uiColor: .systemBackground), in: Circle())
+          .frame(width: 42, height: 42).background(.background, in: Circle())
       }
     }
     .allowsHitTesting(requestStamp == nil)
@@ -705,7 +698,6 @@ extension Connected {
 }
 
 private struct MachineSheet: View {
-  let background: Color
   let desk: Desk
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var quiet
@@ -914,7 +906,7 @@ private struct MachineSheet: View {
               "暂无运行快照", systemImage: "macmini", description: Text("请确认 Mac 端已更新并开启联动。"))
           }
         }.padding()
-      }.background(background)
+      }.background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("运行状态").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("完成") { dismiss() } }
     }
