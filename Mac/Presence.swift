@@ -1,0 +1,134 @@
+import Foundation
+
+enum Action { case lock, wake, none }
+struct Detector {
+  var home = false, away = false
+  var lastGood = 0.0
+  var lastCount = -1
+  var nearbyHits = [Double]()
+  var deskHits = [Double]()
+  var weakSince: Double?
+  var near = [Double]()
+  // Screen-only samples never contribute to the seated or unlock counters.
+  var displayHits = [Double]()
+  var earlyRequest: Double?
+  var status = "等待 C3"
+  mutating func step(
+    _ line: String, now: Double, idle: Double, locked: Bool, options o: Options = Options()
+  ) -> Action {
+    let parts = line.split(separator: " ")
+    let a = parts.dropFirst().compactMap { Int($0) }
+    guard parts.first == "DESK1", a.count == 6 else { return .none }
+    return step(a, now: now, idle: idle, locked: locked, options: o)
+  }
+  mutating func step(
+    _ a: [Int], now: Double, idle: @autoclosure () -> Double, locked: @autoclosure () -> Bool,
+    options o: Options
+  ) -> Action {
+    guard a[0] == 2, a[1] == 1, a[4] < 12000 else {
+      self = Detector()
+      status = a[0] == 0 ? "未绑定 iPhone" : a[0] == 1 ? "请在 iPhone 配对" : "扫描暂停，已停止判断"
+      return .none
+    }
+    let r = a[2]
+    let fresh = a[3] < 5000
+    let burst = lastCount >= 0 && a[5] - lastCount >= 2 && a[3] < 650
+    let newHit = a[5] != lastCount
+    lastCount = a[5]
+    if let start = earlyRequest, now - start > 45, near.allSatisfy({ now - $0 > 15 }),
+      displayHits.allSatisfy({ now - $0 > 15 }) {
+      earlyRequest = nil
+    }
+    let seated = away && o.wake && !o.quick
+    let needed = seated ? max(3, o.hits) : o.hits
+    if seated {
+      displayHits.removeAll { now - $0 > 6 }
+      if a[3] >= 1500 || r < o.displayLevel || r >= 0 {
+        displayHits.removeAll()
+      } else if newHit {
+        if displayHits.count >= o.displayCount { displayHits.removeFirst() }
+        displayHits.append(now)
+      }
+      near.removeAll { now - $0 > 6 }
+      if a[3] >= 1500 || r < max(o.near, -62) || r >= 0 {
+        near.removeAll()
+      } else if newHit {
+        near.append(now)
+      }
+    } else {
+      displayHits.removeAll()
+      near = near.filter { now - $0 < 15 }
+      if fresh && newHit && r >= o.near && r < 0 { near.append(now) }
+    }
+    if !home && near.count >= needed {
+      home = true
+      lastGood = now
+      weakSince = nil
+      nearbyHits = []
+      deskHits = []
+      let wake = away && earlyRequest == nil
+      earlyRequest = nil
+      displayHits.removeAll()
+      away = false
+      status = "在工位"
+      return o.wake && wake && locked() ? .wake : .none
+    }
+    if seated, newHit, displayHits.count == o.displayCount, earlyRequest == nil, locked() {
+      earlyRequest = now
+      status = "已靠近 · 等待在座确认"
+      return .wake
+    }
+    // A fresh strong signal may wake the display, but never arms the next lock.
+    if away, o.wake, o.quick, newHit, a[3] < 1200, r < 0, r >= o.near,
+      r >= o.near + 4 || burst || near.filter({ now - $0 < 4 }).count >= 2,
+      earlyRequest == nil, locked()
+    {
+      earlyRequest = now
+      status = "已靠近 · 等待在座确认"
+      return .wake
+    }
+    if home {
+      // A single stronger packet should not restart a long nearby timeout.
+      nearbyHits.removeAll { now - $0 > 8 }
+      deskHits.removeAll { now - $0 > 5 }
+      if fresh && newHit && r < 0 {
+        let stamp = now - Double(a[3]) / 1000
+        if r >= o.far { lastGood = stamp }
+        if r >= max(-100, o.far - 9) { nearbyHits.append(stamp) }
+        if r < o.far && weakSince == nil { weakSince = lastGood }
+        if r >= o.near {
+          deskHits.append(stamp)
+          if deskHits.count >= 3 { weakSince = nil }
+        }
+      }
+      let grace =
+        o.nearby > o.delay && weakSince != nil && nearbyHits.count >= 3 && deskHits.isEmpty
+      let normalDeadline = lastGood + Double(o.delay)
+      let nearbyDeadline = (weakSince ?? lastGood) + Double(o.nearby)
+      let deadline = grace ? nearbyDeadline : normalDeadline
+      if now >= deadline && idle() >= Double(o.idle) {
+        home = false
+        away = true
+        earlyRequest = nil
+        near = []
+        status = "已离开"
+        return locked() || !o.lock ? .none : .lock
+      }
+      let remaining = Int(ceil(deadline - now))
+      if remaining <= 0 {
+        status = "正在操作，暂缓锁屏"
+      } else if grace && now - (weakSince ?? now) >= 6 {
+        status = "手机在附近 · \(remaining) 秒后锁屏"
+      } else if now - lastGood < 6 {
+        status = "在工位"
+      } else {
+        status = "离开确认中 · \(remaining) 秒"
+      }
+    } else {
+      status =
+        seated && !near.isEmpty
+        ? "等待坐稳 · \(near.count)/\(needed)" : away ? "已离开" : "等待靠近 · \(near.count)/\(o.hits)"
+    }
+    return .none
+  }
+}

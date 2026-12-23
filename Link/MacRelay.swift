@@ -1,0 +1,382 @@
+#if os(macOS)
+  import SwiftUI
+
+  struct PhoneToggle: View {
+    @AppStorage("phoneLink") var active = false
+    @AppStorage("phonePublicKey") private var trusted = Data()
+    @State private var candidate: Data?
+    @State private var confirm = false
+    private var pairKey: String { "pair." + (UserDefaults.standard.string(forKey: "linkID") ?? "") }
+    var body: some View {
+      Toggle(isOn: $active) {
+        GeneralLabel(icon: "iphone", title: "远程锁屏与设置")
+      }
+      if active {
+        HStack {
+          GeneralLabel(icon: "faceid", title: "Face ID 远程解锁")
+          Spacer()
+          if !trusted.isEmpty {
+            Button("撤销授权") {
+              trusted = Data()
+              Sync.cloud.removeObject(forKey: pairKey)
+              MacRelay.shared.rotate()
+            }
+          } else if let candidate {
+            Text(PhoneProof.code(PhoneProof.fingerprint(candidate))).monospaced()
+            Button("核对并授权") { confirm = true }
+              .alert("仅当 iPhone 显示相同核对码时允许", isPresented: $confirm) {
+                Button("取消", role: .cancel) {}
+                Button("允许这台 iPhone") {
+                  guard active, !locked(), trusted.isEmpty, candidate.count == 65,
+                    let latest: Data = Sync.read(pairKey), latest == candidate
+                  else { return }
+                  trusted = candidate
+                  Sync.cloud.removeObject(forKey: pairKey)
+                  MacRelay.shared.rotate()
+                }
+              } message: {
+                Text(
+                  PhoneProof.code(PhoneProof.fingerprint(candidate))
+                    + " · 授权后可在允许时段远程解锁，也可通过 Face ID 修改自动解锁开关。")
+              }
+          } else {
+            Text("等待 iPhone 申请访问").foregroundStyle(.secondary)
+          }
+        }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+          guard !confirm else { return }
+          let key: Data? = Sync.read(pairKey)
+          candidate = key?.count == 65 ? key : nil
+        }
+      }
+    }
+  }
+  final class MacRelay {
+    static let shared = MacRelay()
+    private let defaults = UserDefaults.standard
+    private var desk = Desk()
+    private var trusted: Data? {
+      guard let key = defaults.data(forKey: "phonePublicKey"), key.count == 65 else { return nil }
+      return key
+    }
+    private var revision = UUID()
+    private func plan(_ access: ReturnAccess) -> SecurityPlan {
+      let h = access.hours
+      return SecurityPlan(
+        revision: revision, enabled: access.enabled, restricted: h.restricted, start: h.start,
+        end: h.end, weekly: h.weekly == true, days: h.selectedDays.sorted(),
+        overrides: h.exceptions ?? [:])
+    }
+    private var nonce = UUID()
+    func rotate() { nonce = UUID() }
+    private var since: Date?
+    private var previous = Date.distantPast
+    private var waiting: Request?
+    private var deadline = 0.0
+    private(set) var applyingTiming = false
+    private var key: String { "desk." + desk.id.uuidString }
+    private var cmd: String { "cmd." + desk.id.uuidString }
+    func start(_ app: MenuApp) {
+      desk.id = UUID(uuidString: defaults.string(forKey: "linkID") ?? "") ?? UUID()
+      defaults.set(desk.id.uuidString, forKey: "linkID")
+      desk.name = defaults.string(forKey: "linkName") ?? Host.current().localizedName ?? "Mac"
+      desk.readOnly = false
+      app.screenSleeping = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+      Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak app] _ in
+        if let app { self.tick(app) }
+      }
+      NotificationCenter.default.addObserver(
+        forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil,
+        queue: .main
+      ) { [weak app] _ in
+        if let app { self.tick(app) }
+      }
+    }
+    private func execute(_ r: Request, _ app: MenuApp) {
+      previous = r.date
+      waiting = r
+      deadline = ProcessInfo.processInfo.systemUptime + 5
+      desk.rejection = nil
+      let bark = Bark.shared
+      applyingTiming = true
+      defer { applyingTiming = false }
+      if r.kind.protected {
+        guard let key = trusted, PhoneProof.verify(r, key: key, challenge: nonce) else {
+          desk.rejection = "验证已过期或未授权，请重新验证 Face ID"
+          return
+        }
+        rotate()
+      }
+      switch r.kind {
+      case .security(let update):
+        guard update.valid, update.revision == revision, desk.plan == plan(app.access) else {
+          desk.rejection = "Mac 设置已变化，请刷新后重试"
+          return
+        }
+        guard !update.enabled || (app.access.configured && AXIsProcessTrusted()) else {
+          desk.rejection = "请先在 Mac 上配置登录凭据和辅助功能"
+          return
+        }
+        var h = app.access.hours
+        h.start = update.start
+        h.end = update.end
+        h.restricted = update.restricted
+        h.weekly = update.weekly
+        h.weekdays = Set(update.days)
+        h.exceptions = update.overrides
+        app.access.hours = h
+        if update.enabled != app.access.enabled { app.access.setEnabled(update.enabled) }
+        app.report("已通过 iPhone 更新解锁设置")
+      case .faceAutomatic(let enabled):
+        guard !enabled || (app.access.configured && AXIsProcessTrusted()) else {
+          desk.rejection = "请先在 Mac 设置登录凭据和辅助功能"
+          return
+        }
+        app.access.setEnabled(enabled)
+        app.report(enabled ? "iPhone 已开启自动解锁" : "iPhone 已关闭自动解锁")
+      case .faceUnlock:
+        guard let pinned = trusted, desk.secure, locked(), app.access.phoneReady, !app.prefs.testing
+        else {
+          desk.rejection = "请检查锁定状态、允许时段和 Mac 凭据"
+          return
+        }
+        let session = nonce
+        deadline = ProcessInfo.processInfo.systemUptime + 9
+        let accepted = app.access.manual(
+          idle: app.idleTime, awake: { !app.screenSleeping },
+          authorized: { [weak self] in
+            guard let self else { return false }
+            return self.nonce == session && self.waiting?.id == r.id && self.trusted == pinned
+              && self.defaults.bool(forKey: "phoneLink") && r.valid
+          }, log: app.report)
+        if !accepted {
+          desk.rejection = "Mac 正在操作或不在登录界面，请手动解锁"
+        } else if app.screenSleeping {
+          app.wakeDisplay()
+        }
+      case .lock:
+        app.access.cancel()
+        if !locked() && !lockMac() { desk.rejection = "系统未接受锁屏请求" }
+      case .grace(let value): app.prefs.options.nearbySeconds = value
+      case .delay(let value): app.prefs.options.delay = value
+      case .idle(let value): app.prefs.options.idle = value
+      case .bark, .pushWake, .pushSleep:
+        guard bark.configured else {
+          desk.rejection = "请先在 Mac 配置 Bark"
+          return
+        }
+        switch r.kind {
+        case .bark(let on): bark.enabled = on
+        case .pushWake(let on): bark.wake = on
+        case .pushSleep(let on): bark.sleep = on
+        default: break
+        }
+      case .wakeRule(let level, let count):
+        var options = app.prefs.options
+        guard level <= max(-62, options.near) else {
+          desk.rejection = "亮屏阈值不能高于回座阈值"
+          return
+        }
+        options.wakeRSSI = level
+        options.wakeCount = count
+        app.prefs.options = options
+      case .wake(let on): app.prefs.options.wake = on
+      case .quick(let on): app.prefs.options.earlyWake = on
+      case .autoLock(let on): app.prefs.options.lock = on
+      case .probe, .panel:
+        let screen = ScreenControl.shared
+        guard !app.screenSleeping, !screen.busy, screen.pending.isEmpty else {
+          desk.rejection = "显示器休眠或正在操作"
+          return
+        }
+        if case .panel(let code, let value) = r.kind {
+          guard let item = screen.values[UInt8(code)], value <= item.max else {
+            desk.rejection = "请先探测显示器"
+            return
+          }
+          screen.adjust(UInt8(code), value)
+        } else {
+          screen.refresh()
+        }
+        deadline = ProcessInfo.processInfo.systemUptime + 12
+      case .check: break
+      }
+    }
+    private func tick(_ app: MenuApp) {
+      guard defaults.bool(forKey: "phoneLink") else {
+        if since != nil {
+          rotate()
+          since = nil
+          waiting = nil
+          Sync.cloud.removeObject(forKey: key)
+          Sync.cloud.removeObject(forKey: cmd)
+          desk.events = []
+        }
+        return
+      }
+      let first = since == nil
+      if first {
+        since = Date()
+        Sync.cloud.synchronize()
+        let cached: Desk? = Sync.read(key)
+        let prior = cached?.id == desk.id ? (cached?.events ?? []) : []
+        let boundary = prior.last?.date ?? Date.distantFuture
+        let older = app.prefs.entries.compactMap { e -> Moment? in
+          guard e.date < boundary else { return nil }
+          let label: (String, String)
+          switch e.text {
+          case "确认离开": label = ("离开工位", "figure.walk.departure")
+          case "确认在座", "回到工位": label = (e.text, "figure.walk.arrival")
+          case "已确认系统锁屏": label = ("Mac 已锁定", "lock.fill")
+          case "已确认 iPhone 远程锁屏": label = ("远程锁屏已确认", "lock.fill")
+          case "已确认系统解除锁定": label = ("Mac 已解锁", "lock.open.fill")
+          case "系统报告显示器已关闭": label = ("屏幕熄灭", "moon.fill")
+          case "系统报告显示器开启": label = ("屏幕亮起", "sun.max.fill")
+          default:
+            guard e.text.hasPrefix("系统报告亮屏 ·") else { return nil }
+            label = ("屏幕亮起", "sun.max.fill")
+          }
+          return Moment(id: e.id, date: e.date, title: label.0, icon: label.1)
+        }
+        desk.events = Array((prior + older).prefix(40))
+      }
+      if desk.secure != locked() && waiting == nil { rotate() }
+      if waiting == nil, let r: Request = Sync.read(cmd),
+        r.accepted(by: desk.id, since: since ?? Date(), previous: previous),
+        defaults.string(forKey: "linkLast") != r.id.uuidString
+      {
+        defaults.set(r.id.uuidString, forKey: "linkLast")
+        execute(r, app)
+      }
+      let p = app.prefs
+      let secure = locked()
+      let lit = !app.screenSleeping
+      let sample = p.latestSample
+      let connected = p.mode >= 0 && sample.count >= 6 && sample[4] < 12000
+      let bark = Bark.shared
+      let o = p.options
+      let h = app.access.hours
+      let rules = Rules(
+        active: o.enabled, lock: o.lock, wake: o.wake, quick: o.quick, level: o.displayLevel,
+        count: o.displayCount, hits: o.hits, near: o.near, far: o.far, startup: p.startup,
+        unlock: app.access.enabled, allowed: h.allows(Date()),
+        schedule: h.restricted
+          ? (h.weekly == true ? "自定星期 " : "法定工作日 ") + WorkHours.label(h.start) + "–"
+            + WorkHours.label(h.end) : "不限时段")
+      let phone = trusted.map(PhoneProof.fingerprint)
+      let ready = app.access.phoneReady
+      var dirty =
+        first || rules != desk.rules || desk.challenge != nonce || phone != desk.trustedPhone
+        || desk.phoneReady != ready
+      if desk.plan != plan(app.access) {
+        revision = UUID()
+        desk.plan = plan(app.access)
+        dirty = true
+      }
+      desk.trustedPhone = phone
+      desk.phoneReady = ready
+      desk.challenge = nonce
+      func add(_ title: String, _ icon: String) {
+        desk.events.insert(Moment(title: title, icon: icon), at: 0)
+        desk.events = Array(desk.events.prefix(40))
+        dirty = true
+      }
+      let remoteLock: Bool
+      if case .lock? = waiting?.kind { remoteLock = true } else { remoteLock = false }
+      if !first && desk.secure != secure && !(secure && remoteLock) {
+        add(secure ? "Mac 已锁定" : "Mac 已解锁", secure ? "lock.fill" : "lock.open.fill")
+      }
+      if !first && desk.lit != lit {
+        add(lit ? "屏幕亮起" : "屏幕熄灭", lit ? "sun.max.fill" : "moon.fill")
+        #if CLOUD_PUSH
+          AlertFeed.publish(desk.name, lit)
+        #endif
+      }
+      if !first && desk.state != p.state && ["在工位", "已离开", "已暂停", "C3 离线 · 自动暂停"].contains(p.state)
+      {
+        add(p.state, "sensor.tag.radiowaves.forward.fill")
+      }
+      let screen = ScreenControl.shared
+      if let r = waiting {
+        if desk.rejection == nil {
+          switch r.kind {
+          case .panel, .probe:
+            if screen.busy || !screen.pending.isEmpty {
+              if ProcessInfo.processInfo.systemUptime < deadline { return }
+              desk.rejection = "显示器操作超时"
+            } else if case .panel(let code, let value) = r.kind,
+              screen.values[UInt8(code)]?.value != value
+            {
+              desk.rejection = "显示器未确认写入"
+            } else if screen.values.isEmpty {
+              desk.rejection = "未读取到 DDC/CI 参数"
+            }
+          default: break
+          }
+        }
+        if case .faceUnlock = r.kind, desk.rejection == nil {
+          if secure {
+            if ProcessInfo.processInfo.systemUptime < deadline { return }
+            desk.rejection = "Mac 仍处于锁定状态，未重试"
+          } else {
+            app.report("系统已解除锁定 · Face ID 请求后")
+          }
+        }
+        if case .lock = r.kind, !secure, desk.rejection == nil {
+          if ProcessInfo.processInfo.systemUptime < deadline { return }
+          desk.rejection = "未确认锁屏，请检查 Mac"
+        }
+        if case .lock = r.kind, secure {
+          app.access.cancel()
+          app.report("已确认 iPhone 远程锁屏")
+          add("远程锁屏已确认", "lock.fill")
+        }
+        desk.receipt = r.id
+        waiting = nil
+        dirty = true
+      }
+      guard
+        dirty || desk.connected != connected || desk.grace != p.options.nearby
+          || desk.delay != p.options.delay || desk.idle != p.options.idle
+          || desk.bark != bark.enabled || desk.ready != bark.configured
+          || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
+          || desk.firmware != p.firmware || desk.stamp.timeIntervalSinceNow < -45
+      else { return }
+      desk.rules = rules
+      let points = p.points.filter { $0.id.timeIntervalSinceNow >= -60 }.suffix(61).map {
+        Reading(id: $0.id, value: $0.value)
+      }
+      desk.hardware = Hardware(
+        telemetry: p.telemetry, sample: p.mode < 0 ? [] : sample, mode: p.mode, points: points,
+        keyboard: KeyboardLink.shared.state, screen: screen.title, resolution: screen.mode,
+        controls: Dictionary(
+          uniqueKeysWithValues: screen.values.map { (Int($0.key), $0.value.value) }),
+        maxima: Dictionary(uniqueKeysWithValues: screen.values.map { (Int($0.key), $0.value.max) }),
+        version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+          ?? "")
+      desk.secure = secure
+      desk.lit = lit
+      desk.connected = connected
+      desk.state = p.state
+      desk.signal =
+        connected && sample[3] < 5000 && sample[0] == 2 && (-110 ... -1).contains(sample[2])
+        ? sample[2] : nil
+      desk.sampledAt =
+        desk.signal == nil ? nil : Date().addingTimeInterval(-Double(sample[3]) / 1000)
+      desk.firmware = p.firmware
+      desk.bark = bark.enabled
+      desk.ready = bark.configured
+      desk.pushWake = bark.wake
+      desk.pushSleep = bark.sleep
+      desk.grace = p.options.nearby
+      desk.delay = p.options.delay
+      desk.idle = p.options.idle
+      desk.stamp = Date()
+      Sync.put(desk, key)
+      if dirty { Sync.cloud.synchronize() }
+      defaults.set(desk.stamp.timeIntervalSince1970, forKey: "linkStamp")
+      defaults.set(desk.events.count, forKey: "linkCount")
+      defaults.set(AXIsProcessTrusted(), forKey: "linkAX")
+    }
+  }
+#endif

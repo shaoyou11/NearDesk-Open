@@ -1,0 +1,203 @@
+import SwiftUI
+import UserNotifications
+import WidgetKit
+
+func china(_ date: Date, _ format: String = "HH:mm") -> String {
+  let f = DateFormatter()
+  f.locale = Locale(identifier: "zh_CN")
+  f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+  f.dateFormat = format
+  return f.string(from: date)
+}
+class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+  func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    UNUserNotificationCenter.current().delegate = self
+    #if CLOUD_PUSH
+      application.registerForRemoteNotifications()
+    #endif
+    return true
+  }
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+  static func show(_ message: String) {
+    let content = UNMutableNotificationContent()
+    content.title = "NearDesk"
+    content.body = message
+    content.sound = .default
+    UNUserNotificationCenter.current().add(
+      UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+  }
+}
+
+@MainActor final class Monitor: ObservableObject {
+  @Published var devices = [Desk]()
+  @Published var selected: UUID?
+  @Published var pending: Request?
+  @Published var result = ""
+  @Published var native = UserDefaults.standard.bool(forKey: "notices")
+  @Published private(set) var authenticating = false
+  @Published var syncing = false
+  var desk: Desk? { devices.first { $0.id == selected } ?? devices.first }
+  private var needsCheck = CommandLine.arguments.contains("-check-link")
+  init() {
+    if let data = UserDefaults.standard.data(forKey: "inFlight") {
+      pending = try? JSONDecoder().decode(Request.self, from: data)
+    }
+    refresh()
+  }
+  func finish(_ text: String) {
+    pending = nil
+    UserDefaults.standard.removeObject(forKey: "inFlight")
+    result = text
+  }
+  func displayed(_ source: Desk) -> Desk {
+    var d = source
+    guard let pending, pending.target == source.id else { return d }
+    switch pending.kind {
+    case .wakeRule(let level, let n):
+      d.rules?.level = level
+      d.rules?.count = n
+    case .wake(let on): d.rules?.wake = on
+    case .quick(let on): d.rules?.quick = on
+    case .autoLock(let on): d.rules?.lock = on
+    case .bark(let on): d.bark = on
+    case .pushWake(let on): d.pushWake = on
+    case .pushSleep(let on): d.pushSleep = on
+    case .grace(let t): d.grace = t
+    case .delay(let t): d.delay = t
+    case .idle(let t): d.idle = t
+    default: break
+    }
+    return d
+  }
+  func refresh() {
+    Sync.cloud.synchronize()
+    read()
+  }
+  func read() {
+    let fresh = Sync.cloud.dictionaryRepresentation.keys.filter { $0.hasPrefix("desk.") }.compactMap
+    { key -> Desk? in
+      guard let d: Desk = Sync.read(key), key == "desk." + d.id.uuidString else { return nil }
+      return d
+    }.sorted { $0.id.uuidString < $1.id.uuidString }
+    for d in fresh {
+      #if !CLOUD_PUSH
+        if native, let old = devices.first(where: { $0.id == d.id }), old.lit != d.lit,
+          d.stamp > old.stamp
+        {
+          Notices.show(d.name + (d.lit ? " · 屏幕亮起 " : " · 屏幕熄灭 ") + china(d.stamp))
+        }
+      #endif
+      if let r = pending, r.target == d.id, r.id == d.receipt {
+        if let reason = d.rejection {
+          finish(reason)
+        } else if r.confirmed(by: d) {
+          if case .check = r.kind {
+            try? String(Int(d.stamp.timeIntervalSince1970)).write(
+              to: URL.cachesDirectory.appending(path: "link-confirmed.txt"), atomically: true,
+              encoding: .utf8)
+            finish(CommandLine.arguments.contains("-check-link") ? "" : "双向连接已确认")
+          } else {
+            finish(d.name + " 已确认")
+          }
+        }
+      }
+    }
+    let changed = fresh.map(\.stamp) != devices.map(\.stamp)
+    devices = fresh
+    if changed { WidgetCenter.shared.reloadTimelines(ofKind: "DeskStatus") }
+    if let d = desk {
+      let stamp = d.stamp.timeIntervalSince1970
+      if UserDefaults.standard.double(forKey: "received") != stamp {
+        UserDefaults.standard.set(stamp, forKey: "received")
+        let receipt =
+          "\(Int(stamp)) \(d.events.count) \(d.signal != nil) telemetry=\(d.hardware?.telemetry.count ?? 0) points=\(d.hardware?.points.count ?? 0) wake=\(d.rules?.level ?? 0)/\(d.rules?.count ?? 0)"
+        try? receipt.write(
+          to: URL.cachesDirectory.appending(path: "sync-receipt.txt"), atomically: true,
+          encoding: .utf8)
+      }
+    }
+    if let r = pending, !r.valid {
+      finish("未收到确认，请检查 Mac 状态")
+    }
+    if needsCheck, let desk, desk.readOnly == false, desk.recent, pending == nil, devices.count == 1
+    {
+      needsCheck = false
+      send(.check, to: desk.id)
+    }
+  }
+  func send(_ action: Request.Kind, to id: UUID) {
+    guard let desk, desk.readOnly == false, id == desk.id, pending == nil else { return }
+    guard desk.recent else {
+      result = "快照已过期，请等待同步"
+      return
+    }
+    guard !authenticating else { return }
+    let r = Request(target: id, kind: action)
+    if action.protected {
+      authorize(desk, request: r)
+      return
+    }
+    transmit(r)
+  }
+  func authorize(_ source: Desk, request: Request?) {
+    guard !authenticating, pending == nil, source.recent, source.readOnly == false,
+      source.challenge != nil, source.id == desk?.id
+    else { return }
+    authenticating = true
+    Task {
+      defer { authenticating = false }
+      do {
+        guard let signed = try await FaceApproval.approve(source, request: request) else {
+          result = "请在 Mac 的「通用 → iPhone 联动」确认这台 iPhone。"
+          return
+        }
+        guard let current = desk, current.id == signed.target, current.recent,
+          current.challenge == signed.challenge, current.readOnly == false,
+          pending == nil, signed.valid
+        else {
+          result = "Mac 状态已变化，请刷新后重试"
+          return
+        }
+        transmit(signed)
+      } catch FaceApproval.Failure.changed {
+        result = "请先检查这台 iPhone 的 Mac 访问权限"
+      } catch {
+        result = "Face ID 验证未完成，没有发送请求。若已重新录入面容，请在 Mac 撤销后重新授权。"
+      }
+    }
+  }
+  private func transmit(_ r: Request) {
+    let id = r.target
+    pending = r
+    UserDefaults.standard.set(try? JSONEncoder().encode(r), forKey: "inFlight")
+    Sync.put(r, "cmd." + id.uuidString)
+    Sync.cloud.synchronize()
+  }
+  func notifications(_ on: Bool) async {
+    syncing = true
+    defer { syncing = false }
+    do {
+      if on {
+        guard
+          try await UNUserNotificationCenter.current().requestAuthorization(options: [
+            .alert, .sound,
+          ])
+        else {
+          result = "请在系统设置里允许 NearDesk 发送通知"
+          return
+        }
+      }
+      #if CLOUD_PUSH
+        try await AlertFeed.subscribe(on)
+      #endif
+      native = on
+      UserDefaults.standard.set(on, forKey: "notices")
+      if on { Notices.show("测试通知 · " + china(Date(), "M月d日 HH:mm:ss")) }
+    } catch { result = "无法更新通知设置，请检查网络和权限" }
+  }
+}

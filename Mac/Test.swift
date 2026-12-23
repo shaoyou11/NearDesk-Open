@@ -1,0 +1,164 @@
+import Foundation
+
+@main struct Tests {
+  static func main() {
+    var d = Detector()
+    func feed(_ t: Int, _ age: Int = 0, _ idle: Int = 60, _ locked: Bool = false, _ radio: Int = 0)
+      -> Action
+    {
+      d.step(
+        "DESK1 2 1 -60 \(age) \(radio) \(t)", now: Double(t), idle: Double(idle), locked: locked)
+    }
+    for i in 1...3 { precondition(feed(i) == .none) }
+    precondition(d.home)
+    precondition(feed(22, 19000) == .none)
+    precondition(feed(23, 20000, 0) == .none)
+    precondition(feed(24, 21000) == .lock)
+    precondition(feed(52, 49000) == .none)
+    precondition(feed(53, 0, 60, true) == .none)
+    precondition(d.away && !d.home)
+    precondition(feed(54, 0, 60, true) == .wake)
+    precondition(d.away && !d.home)
+    precondition(feed(55, 0, 60, true) == .none && d.home)
+    precondition(feed(56, 0, 60, true) == .none)
+    precondition(feed(105, 49000, 60, false, 45000) == .none)
+    precondition(!d.home)
+    // A missing phone before arrival and repeated old samples never arm locking.
+    precondition(feed(110, 90000) == .none)
+    for i in 0...15 {
+      precondition(
+        d.step("DESK1 2 1 -55 200 12 111", now: Double(111 + i), idle: 90, locked: false) == .none)
+    }
+    precondition(!d.home)
+    for i in 130...132 { precondition(feed(i) == .none) }
+    precondition(d.home)
+    precondition(feed(138, 0, 90, true) == .none)
+    precondition(feed(190, 52000, 90, true) == .none)
+    precondition(d.away)
+    precondition(d.step("DESK1 2 0 -71 99999 99999 190", now: 192, idle: 90, locked: true) == .none)
+    precondition(!d.away && !d.home)
+    var o = Options()
+    o.hits = 2
+    o.lock = false
+    o.wake = false
+    o.delay = 10
+    o.idle = 5
+    var x = Detector()
+    for i in [1, 2, 13, 14, 15] {
+      let a = x.step(
+        "DESK1 2 1 -60 \(i==13 ? 11000 : 0) 0 \(i)", now: Double(i), idle: 6, locked: i > 13,
+        options: o)
+      precondition(a == .none)
+      if i == 13 { precondition(x.away) }
+    }
+    precondition(x.home)
+    for quick in [true, false] {
+      var opts = Options()
+      opts.earlyWake = quick
+      var sample = Detector()
+      sample.away = true
+      var wakes = [Int]()
+      for t in 1...4 {
+        if sample.step(
+          [2, 1, -55, 120, 2, t], now: Double(t), idle: 50, locked: true, options: opts) == .wake
+        {
+          wakes.append(t)
+        }
+      }
+      precondition(wakes == (quick ? [1] : [2]))
+      print(quick ? "提前亮屏" : "标准亮屏", wakes)
+    }
+    var quickMode = Options()
+    quickMode.earlyWake = true
+    var seated = Detector()
+    seated.away = true
+    for (t, r) in [-67, -66, -64, -63, -55, -58, -67, -59, -56, -57].enumerated() {
+      let result = seated.step(
+        [2, 1, r, 10, 0, t], now: Double(t), idle: 60, locked: true, options: Options())
+      precondition(result == (t == 3 ? .wake : .none))
+      precondition(seated.home == (t == 9))
+    }
+    print("二次亮屏与严格回座确认独立")
+    for (r, age, count, time) in [
+      (-66, 0, 2, 2), (-65, 1500, 2, 2), (-65, 200, 1, 2), (-65, 0, 2, 8),
+    ] {
+      var probe = Detector()
+      probe.away = true
+      precondition(
+        probe.step([2, 1, -65, 0, 0, 1], now: 1, idle: 60, locked: true, options: Options())
+          == .none)
+      precondition(
+        probe.step(
+          [2, 1, r, age, 0, count], now: Double(time), idle: 60, locked: true, options: Options())
+          == .none)
+      precondition(probe.away && !probe.home)
+    }
+    var boundary = Detector()
+    boundary.away = true
+    for (i, r) in [-65, -65, -65, -63, -62, -62, -62].enumerated() {
+      let a = boundary.step(
+        [2, 1, r, 0, 0, i], now: Double(i), idle: 60, locked: true, options: Options())
+      precondition(a == (i == 1 ? .wake : .none))
+      precondition(boundary.home == (i == 6))
+    }
+    var y = Detector()
+    y.away = true
+    for (t, r) in [-80, -67, -66, -56].enumerated() {
+      let result = y.step(
+        [2, 1, r, 10, 0, t], now: Double(t), idle: 60, locked: true, options: quickMode)
+      precondition(result == (t == 2 ? .wake : .none))
+    }
+    var z = Detector()
+    z.away = true
+    precondition(
+      z.step([2, 1, -41, 2200, 0, 1], now: 1, idle: 60, locked: true, options: Options()) == .none)
+    precondition(
+      z.step([2, 1, -41, 40, 0, 2], now: 2, idle: 60, locked: false, options: Options()) == .none)
+    var repeated = Detector()
+    repeated.home = true
+    for t in 0...20 {
+      let action = repeated.step(
+        [2, 1, -52, t * 1000, 1, 12], now: Double(t), idle: 16, locked: false, options: Options())
+      precondition(action == (t == 20 ? .lock : .none))
+    }
+    var burst = Detector()
+    burst.away = true
+    burst.lastCount = 10
+    precondition(
+      burst.step([2, 1, -67, 100, 1, 13], now: 1, idle: 60, locked: true, options: quickMode)
+        == .wake)
+    precondition(!burst.home)
+    for duration in [0, 60, 120, 180, 300] {
+      var settings = Options()
+      settings.nearbySeconds = duration
+      var water = Detector()
+      water.home = true
+      let deadline = max(duration, settings.delay)
+      for t in 1...deadline {
+        let r = duration > 0 && t % 7 == 0 ? -78 : -82
+        let result = water.step(
+          [2, 1, r, 0, 1, t], now: Double(t), idle: 90, locked: false, options: settings)
+        precondition(result == (t == deadline ? .lock : .none))
+      }
+    }
+    var missing = Detector()
+    missing.home = true
+    for t in 1...20 {
+      let result = missing.step(
+        [2, 1, -82, t <= 10 ? 0 : (t - 10) * 1000, 1, min(t, 10)], now: Double(t), idle: 90,
+        locked: false, options: Options())
+      precondition(result == (t == 20 ? .lock : .none))
+    }
+    var back = Detector()
+    back.home = true
+    for t in 1...210 {
+      let r = t < 105 ? -81 : -60
+      precondition(
+        back.step([2, 1, r, 0, 1, t], now: Double(t), idle: 90, locked: false, options: Options())
+          == .none)
+    }
+    precondition(back.home)
+    print("短暂离座、超时、信号消失和返回测试通过")
+    print("OK")
+  }
+}
