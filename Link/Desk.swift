@@ -60,10 +60,36 @@ struct AccessoryCharge: Codable, Identifiable {
   let percent: Int?
   let millivolts: Int?
   let sampled: Date
+
+  var model: String?
+  var lastKnown: Bool?
+  var isKeyboard: Bool { type == "logitechKeyboard" }
+  var isMouse: Bool { type == "logitech" || type == "mouse" }
+
+  // A voltage-only response cannot refresh a previously measured percentage.
+  static func merged(_ readings: [AccessoryCharge], at now: Date) -> [AccessoryCharge] {
+    var latest = [String: AccessoryCharge]()
+    for item in readings {
+      guard item.sampled <= now, !item.id.isEmpty else { continue }
+      if let percent = item.percent {
+        guard (0...100).contains(percent) else { continue }
+      } else {
+        guard let mv = item.millivolts, (2000...5000).contains(mv) else { continue }
+      }
+      if !item.isKeyboard && !item.isMouse && now.timeIntervalSince(item.sampled) >= 86400 { continue }
+      if let old = latest[item.id] {
+        if old.percent != nil && item.percent == nil { continue }
+        if (old.percent == nil) == (item.percent == nil) && old.sampled >= item.sampled { continue }
+      }
+      latest[item.id] = item
+    }
+    return latest.values.sorted { $0.id < $1.id }
+  }
 }
 
 struct MacVitals: Codable {
   var batteries: [AccessoryCharge]? = nil
+  var pairedModels: [String: String]? = nil
   let sampled: Date
   let cpu, gpu: Double?
   let cores: Int

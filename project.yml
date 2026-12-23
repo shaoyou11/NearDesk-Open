@@ -53,7 +53,7 @@ targets:
       base:
         PRODUCT_NAME: NearDesk
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: 1.7.6
+        MARKETING_VERSION: 1.7.7
         INFOPLIST_KEY_CFBundleIconFile: NearDesk.icns
         PRODUCT_BUNDLE_IDENTIFIER: local.example.NearDesk
         INFOPLIST_KEY_LSUIElement: YES

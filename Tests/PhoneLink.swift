@@ -18,6 +18,18 @@ import Foundation
     let offline = DeskDay(history, now: at(600))
     precondition(offline.total == 365 && offline.current == nil)
     precondition(DeskDay(history, now: at(86401)).total == 0)
+    let mouse = AccessoryCharge(id: "mouse-1", type: "logitech", percent: 72, millivolts: nil, sampled: at(1))
+    let keys = AccessoryCharge(id: "keyboard-2", type: "logitechKeyboard", percent: 45, millivolts: nil, sampled: at(2))
+    let unavailable = AccessoryCharge(id: keys.id, type: keys.type, percent: nil, millivolts: nil, sampled: at(3))
+    let voltage = AccessoryCharge(id: keys.id, type: keys.type, percent: nil, millivolts: 3850, sampled: at(4))
+    let saved = try JSONEncoder().encode([mouse, keys])
+    let restored = try JSONDecoder().decode([AccessoryCharge].self, from: saved)
+    let stale = AccessoryCharge.merged(restored + [unavailable, voltage], at: at(172800))
+    precondition(stale.count == 2 && stale.first?.percent == 45 && stale.first?.sampled == at(2))
+    let fresh = AccessoryCharge(id: mouse.id, type: mouse.type, percent: 0, millivolts: nil, sampled: at(172801))
+    let resumed = AccessoryCharge.merged([fresh] + stale, at: at(172802))
+    precondition(resumed.last?.percent == 0 && resumed.first?.sampled == at(2))
+    precondition(AccessoryCharge.merged([unavailable], at: at(10)).isEmpty)
     var desk = Desk()
     desk.readOnly = true
     desk.sampledAt = desk.stamp

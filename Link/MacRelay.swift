@@ -69,8 +69,23 @@
           var updated = snapshot
           let current = snapshot.batteries ?? []
           let saved = self.latestVitals?.batteries ?? []
-          updated.batteries = current + saved.filter { prior in
-            prior.sampled.timeIntervalSinceNow > -86400 && !current.contains { $0.id == prior.id }
+          let cacheKey = "lastAccessoryCharge." + self.desk.id.uuidString
+          let local = self.defaults.data(forKey: cacheKey).flatMap {
+            try? JSONDecoder().decode([AccessoryCharge].self, from: $0)
+          } ?? []
+          let previous = (local + saved).filter { item in
+            guard let old = item.model, let paired = snapshot.pairedModels?[item.id] else { return true }
+            return old == paired
+          }
+          let merged = AccessoryCharge.merged(previous + current, at: Date())
+          updated.batteries = merged.map { reading in
+            var row = reading
+            row.lastKnown = !current.contains { $0.id == reading.id && $0.sampled == reading.sampled }
+            return row
+          }
+          let retained = merged.filter { $0.isKeyboard || $0.isMouse }
+          if let data = try? JSONEncoder().encode(retained) {
+            self.defaults.set(data, forKey: cacheKey)
           }
           self.latestVitals = updated
         }
@@ -490,7 +505,7 @@ private func pmuTemperature() -> Double? {
 
 private final class ReceiverMeter {
   var packets = [[UInt8]]()
-  func read() -> [AccessoryCharge] {
+  func read(models: inout [String: String]) -> [AccessoryCharge] {
     let match = IOServiceMatching("IOHIDDevice") as NSMutableDictionary
     match["VendorID"] = 0x046d
     match["ProductID"] = 0xc52b
@@ -533,12 +548,19 @@ private final class ReceiverMeter {
       return nil
     }
     var levels = [AccessoryCharge]()
-    // Query the Unifying receiver's mouse slots only. No pairing or configuration writes.
+    // Query only mouse and keyboard battery features on the vendor interface.
     for slot: UInt8 in 1...6 {
-      guard let info = ask(255, 0x83, 0xb5, 0x1f + slot), info.count > 7, info[7] & 15 == 2 else {
-        continue
+      guard let info = ask(255, 0x83, 0xb5, 0x1f + slot), info.count > 7 else { continue }
+      let kind = info[7] & 15
+      guard kind == 1 || kind == 2 else { continue }
+      let id = (kind == 1 ? "keyboard-" : "mouse-") + String(slot)
+      let type = kind == 1 ? "logitechKeyboard" : "logitech"
+      if let bytes = ask(255, 0x83, 0xb5, 0x3f + slot), bytes.count >= 3,
+        (1...min(16, bytes.count - 2)).contains(Int(bytes[1])),
+        let model = String(bytes: bytes.dropFirst(2).prefix(Int(bytes[1])), encoding: .ascii),
+        model.range(of: "^[a-zA-Z0-9 +.-]+$", options: .regularExpression) != nil {
+        models[id] = model
       }
-      let id = "mouse-\(slot)"
       for code: UInt8 in [4, 0, 1] {
         guard let reply = ask(slot, 0, 0, 16, code) else { break }
         guard let index = reply.first, index > 0, index < 0x80,
@@ -549,12 +571,12 @@ private final class ReceiverMeter {
           if (2000...5000).contains(mv) {
             levels.append(
               AccessoryCharge(
-                id: id, type: "logitech", percent: nil, millivolts: mv, sampled: Date()))
+                id: id, type: type, percent: nil, millivolts: mv, sampled: Date(), model: models[id]))
           }
         } else if (1...100).contains(report[0]) {
           levels.append(
             AccessoryCharge(
-              id: id, type: "logitech", percent: Int(report[0]), millivolts: nil, sampled: Date()))
+              id: id, type: type, percent: Int(report[0]), millivolts: nil, sampled: Date(), model: models[id]))
           break
         }
       }
@@ -564,8 +586,8 @@ private final class ReceiverMeter {
 }
 
 private enum BatteryReader {
-  static func current() -> [AccessoryCharge] {
-    var result = ReceiverMeter().read()
+  static func current(models: inout [String: String]) -> [AccessoryCharge] {
+    var result = ReceiverMeter().read(models: &models)
     var iterator: io_iterator_t = 0
     guard
       IOServiceGetMatchingServices(
@@ -585,8 +607,9 @@ private enum BatteryReader {
       let name = (property("Product") as? String ?? "").lowercased()
       let usage = (property("PrimaryUsage") as? NSNumber)?.intValue
       let type: String
-      if name.contains("keyboard") || usage == 6 {
-        continue
+      if name.contains("keyboard") || name.contains("mx keys") || usage == 6 {
+        guard (property("VendorID") as? NSNumber)?.intValue == 0x046d else { continue }
+        type = "logitechKeyboard"
       } else if name.contains("trackpad") {
         type = "trackpad"
       } else if name.contains("mouse") || usage == 2 {
@@ -686,7 +709,9 @@ private enum SystemSampler {
     let disk = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(
       forKeys: [.volumeAvailableCapacityForImportantUsageKey,.volumeTotalCapacityKey])
     let os = system.operatingSystemVersion
-    return MacVitals(batteries: BatteryReader.current(), sampled:Date(),cpu:cpu,gpu:gpu(),cores:system.activeProcessorCount,
+    var models = [String: String]()
+    let batteries = BatteryReader.current(models: &models)
+    return MacVitals(batteries: batteries, pairedModels: models, sampled:Date(),cpu:cpu,gpu:gpu(),cores:system.activeProcessorCount,
       memoryUsed:memory(),memoryTotal:system.physicalMemory,
       available:disk?.volumeAvailableCapacityForImportantUsage,capacity:disk?.volumeTotalCapacity.map(Int64.init),
       incoming:found ? down : nil,outgoing:found ? up : nil,pmu:pmuTemperature(),

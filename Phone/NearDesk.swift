@@ -103,6 +103,16 @@ struct Connected: View {
   @Environment(\.accessibilityReduceMotion) var quiet
   @Environment(\.colorScheme) var scheme
   var tint: Color { [sea, Color.indigo, .blue, .orange, .pink][min(4, max(0, accent))] }
+  private var unlockGradient: LinearGradient {
+    let colors: [[Color]] = [
+      [Color(red:0, green:0.51, blue:0.49), Color(red:0, green:0.36, blue:0.41)],
+      [Color(red:0.37, green:0.34, blue:0.82), Color(red:0.27, green:0.21, blue:0.69)],
+      [Color(red:0.04, green:0.43, blue:0.89), Color(red:0.16, green:0.28, blue:0.78)],
+      [Color(red:0.78, green:0.35, blue:0.02), Color(red:0.66, green:0.23, blue:0.03)],
+      [Color(red:0.84, green:0.18, blue:0.4), Color(red:0.69, green:0.09, blue:0.34)]
+    ]
+    return LinearGradient(colors: colors[min(4, max(0, accent))], startPoint: .topLeading, endPoint: .bottomTrailing)
+  }
   var paired: Bool { FaceApproval.matches(d) }
   private var operation: Request? { m.pending ?? m.receipt }
   private var inlineAction: Bool {
@@ -372,7 +382,16 @@ struct Connected: View {
             }
             .contentTransition(.opacity).animation(motion, value: operationText)
             .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(.white)
-            .background(scheme == .dark ? tint : navy, in: RoundedRectangle(cornerRadius: 16))
+            .background {
+              let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+              if d.secure && paired {
+                shape.fill(unlockGradient)
+                  .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 1))
+                  .shadow(color: tint.opacity(0.16), radius: 5, y: 3)
+              } else {
+                shape.fill(scheme == .dark ? tint : navy)
+              }
+            }
           }.disabled(inlineAction || blocked)
         }.font(.subheadline.bold()).buttonStyle(Press())
       }.slab()
@@ -580,6 +599,9 @@ private struct MachineSheet: View {
   let desk: Desk
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var quiet
+  private func digits(_ style: Font.TextStyle) -> Font {
+    .system(style, design: .rounded).monospacedDigit()
+  }
   private func rate(_ bytes: Double?) -> String {
     guard let bytes else { return "—" }
     if bytes < 1000 { return "\(Int(bytes)) B/s" }
@@ -603,7 +625,7 @@ private struct MachineSheet: View {
             .animation(quiet ? nil : .easeInOut(duration: 0.36), value: ratio)
         }
         VStack(spacing: 1) {
-          Text(value).font(.system(.title3, design: .rounded).monospacedDigit())
+          Text(value).font(digits(.title3))
             .contentTransition(.numericText())
           if let unit { Text(unit).font(.subheadline).foregroundStyle(.secondary) }
         }.lineLimit(1).minimumScaleFactor(0.5).padding(9)
@@ -617,7 +639,7 @@ private struct MachineSheet: View {
     HStack(spacing: 12) {
       Image(systemName: icon).foregroundStyle(.tint).frame(width: 22)
       VStack(spacing: 7) {
-        LabeledContent(title, value: value).font(.subheadline.monospacedDigit())
+        LabeledContent(title, value: value).font(digits(.subheadline))
           .contentTransition(.numericText())
         if let fraction {
           ProgressView(value: min(1, max(0, fraction))).accessibilityHidden(true)
@@ -631,8 +653,8 @@ private struct MachineSheet: View {
       HStack(spacing: 5) {
         Image(systemName: icon).foregroundStyle(.tint)
         Text(label).foregroundStyle(.secondary)
-      }.font(.footnote)
-      Text(value).font(.system(.title3, design: .rounded).monospacedDigit())
+      }.font(digits(.footnote))
+      Text(value).font(digits(.title3))
         .lineLimit(1).minimumScaleFactor(0.72).contentTransition(.numericText())
     }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
   }
@@ -646,9 +668,9 @@ private struct MachineSheet: View {
           Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(.tint)
         }
         VStack(alignment: .leading, spacing: 5) {
-          Text(desk.name).font(.headline)
-          Text("\(v.cores) 核 · \(v.memoryTotal / 1_073_741_824) GB 内存").font(.caption).foregroundStyle(.secondary)
-          Text(v.system).font(.subheadline.monospacedDigit()).foregroundStyle(.tint)
+          Text(desk.name).font(digits(.headline))
+          Text("\(v.cores) 核 · \(v.memoryTotal / 1_073_741_824) GB 内存").font(digits(.caption)).foregroundStyle(.secondary)
+          Text(v.system).font(digits(.subheadline)).foregroundStyle(.tint)
         }
         Spacer(minLength: 0)
         VStack(alignment: .trailing, spacing: 5) {
@@ -658,7 +680,7 @@ private struct MachineSheet: View {
             china(
               v.sampled,
               SecurityPlan.key(v.sampled) == SecurityPlan.key(Date()) ? "HH:mm:ss" : "MM-dd HH:mm"))
-        }.font(.caption.monospacedDigit())
+        }.font(digits(.caption))
       }
       Divider()
       layout {
@@ -701,32 +723,37 @@ private struct MachineSheet: View {
           Text(h.resolution).multilineTextAlignment(.trailing)
         } label: {
           Label { Text(h.screen) } icon: { Image(systemName: "display").foregroundStyle(.tint) }
-        }.font(.footnote)
+        }.font(digits(.footnote))
       }
     }.slab(18)
   }
-  private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals) -> some View {
-    let kind = charge?.type ?? "mouse"
-    let name = ["mouse": "鼠标", "trackpad": "触控板", "audio": "耳机", "logitech": "罗技鼠标"][kind] ?? "外设"
+  private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals, fallback: String = "mouse") -> some View {
+    let kind = charge?.type ?? fallback
+    let candidates = (v.pairedModels ?? [:]).filter {
+      $0.key.hasPrefix(kind == "logitechKeyboard" ? "keyboard-" : "mouse-")
+    }
+    let model = charge?.model ?? (charge == nil && candidates.count == 1 ? candidates.values.first : nil)
+    let name = model ?? ["mouse": "鼠标", "trackpad": "触控板", "audio": "耳机", "logitech": "罗技鼠标", "logitechKeyboard": "罗技键盘"][kind] ?? "外设"
     let icon =
-      ["trackpad": "rectangle.and.hand.point.up.left", "audio": "headphones"][kind]
+      ["trackpad": "rectangle.and.hand.point.up.left", "audio": "headphones", "logitechKeyboard": "keyboard"][kind]
       ?? "computermouse"
     return HStack(spacing: 12) {
       Image(systemName: icon).foregroundStyle(.tint).frame(width: 34, height: 34)
         .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
       VStack(alignment: .leading, spacing: 3) {
-        Text(name).font(.subheadline)
-        if let charge, v.sampled.timeIntervalSince(charge.sampled) > 10 || !desk.recent {
-          Text("上次 " + china(charge.sampled, "MM-dd HH:mm")).font(.caption).foregroundStyle(
+        Text(name).font(digits(.subheadline))
+        if let charge, (charge.lastKnown ?? (v.sampled.timeIntervalSince(charge.sampled) > 10))
+          || !desk.recent || charge.sampled.timeIntervalSinceNow < -150 {
+          Text("上次 " + china(charge.sampled, "MM-dd HH:mm")).font(digits(.caption)).foregroundStyle(
             .secondary)
         }
       }
       Spacer()
       if let level = charge?.percent {
-        Text("\(level)%").monospacedDigit()
+        Text("\(level)%").font(digits(.subheadline))
         ProgressView(value: Double(level), total: 100).frame(width: 74).accessibilityHidden(true)
       } else if let mv = charge?.millivolts {
-        Text(String(format: "%.2f V", Double(mv) / 1000)).monospacedDigit()
+        Text(String(format: "%.2f V", Double(mv) / 1000)).font(digits(.subheadline))
       } else {
         Text("暂无读数").font(.subheadline).foregroundStyle(.secondary)
       }
@@ -742,10 +769,17 @@ private struct MachineSheet: View {
             VStack(alignment: .leading, spacing: 14) {
               Text("外设电量").font(.headline)
               let items = v.batteries ?? []
-              if !items.contains(where: { $0.type == "mouse" || $0.type == "logitech" }) {
-                batteryRow(nil, v)
+              let mice = items.filter { $0.isMouse }
+              let keyboards = items.filter { $0.isKeyboard }
+              if mice.isEmpty { batteryRow(nil, v) }
+              ForEach(mice) { charge in batteryRow(charge, v) }
+              Divider()
+              if keyboards.isEmpty { batteryRow(nil, v, fallback: "logitechKeyboard") }
+              ForEach(keyboards) { charge in batteryRow(charge, v) }
+              ForEach(items.filter { !$0.isMouse && !$0.isKeyboard }) { charge in
+                Divider()
+                batteryRow(charge, v)
               }
-              ForEach(items) { charge in batteryRow(charge, v) }
             }.slab(18)
           } else {
             ContentUnavailableView(
