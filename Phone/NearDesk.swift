@@ -968,14 +968,6 @@ extension Connected {
 
 struct MachineSheet: View {
   let desk: Desk
-  @AppStorage private var preferredMouse: String
-
-  let showBatteries: Bool
-  init(desk: Desk, showBatteries: Bool = false) {
-    self.showBatteries = showBatteries
-    self.desk = desk
-    _preferredMouse = AppStorage(wrappedValue: "", "preferredModel." + desk.id.uuidString + ".mouse-")
-  }
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var quiet
   private func digits(_ style: Font.TextStyle) -> Font {
@@ -1124,112 +1116,17 @@ struct MachineSheet: View {
       systemRow("display", Journal.lavender, h.screen, Text(h.resolution))
     }
   }
-  private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals, fallback: String = "mouse", mouseName: String? = nil) -> some View {
-    let kind = charge?.type ?? fallback
-    let prefix = kind == "logitechKeyboard" ? "keyboard-" : "mouse-"
-    let paired = v.pairedModels ?? [:]
-    let names = Set(paired.filter { $0.key.hasPrefix(prefix) }.values).sorted()
-    let model = mouseName ?? charge?.model ?? charge.flatMap { paired[$0.id] }
-      ?? (charge == nil && names.count == 1 ? names.first : nil)
-    let ambiguous = mouseName == nil && charge == nil && names.count > 1
-    let selectable = mouseName != nil && names.count > 1
-    let name = model ?? ["mouse": "鼠标", "trackpad": "触控板", "audio": "耳机", "logitech": "罗技鼠标", "logitechKeyboard": "罗技键盘"][kind] ?? "外设"
-    let icon = kind == "audio" ? "headphones" : "rectangle.and.hand.point.up.left"
-    return HStack(spacing: 12) {
-      Group {
-        if kind == "logitechKeyboard" {
-          ZStack {
-            RoundedRectangle(cornerRadius: 3).stroke(lineWidth: 1.5).frame(width: 24, height: 15)
-            VStack(spacing: 1.6) {
-              ForEach(0..<2, id: \.self) { _ in
-                HStack(spacing: 1.5) {
-                  ForEach(0..<6, id: \.self) { _ in RoundedRectangle(cornerRadius: 0.7).frame(width: 2, height: 2) }
-                }
-              }
-              Capsule().frame(width: 11, height: 1.6)
-            }
-          }
-        } else if kind == "mouse" || kind == "logitech" {
-          ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 7).stroke(lineWidth: 1.6).frame(width: 15, height: 23)
-            Capsule().frame(width: 2.6, height: 6).padding(.top, 3)
-            Capsule().frame(width: 6, height: 1.6).offset(x: -3.7, y: 10)
-          }
-        } else { Image(systemName: icon) }
-      }.foregroundStyle(ink).frame(width: 40, height: 40).accessibilityHidden(true)
-        .background(kind == "logitechKeyboard" ? Color(red: 1, green: 0.89, blue: 0.79)
-                       : Color(red: 0.88, green: 0.96, blue: 0.82), in: RoundedRectangle(cornerRadius: 12))
-      VStack(alignment: .leading, spacing: 3) {
-        if selectable {
-          Menu {
-            Picker("常用鼠标", selection: $preferredMouse) {
-              Text("显示全部已配对型号").tag("")
-              ForEach(names, id: \.self) { Text($0).tag($0) }
-            }
-          } label: {
-            HStack(spacing: 5) {
-              Text(name).font(.subheadline).foregroundStyle(.primary)
-              Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.tint)
-            }.frame(minHeight: charge == nil ? 44 : 24).contentShape(Rectangle())
-          }.buttonStyle(.plain)
-        } else if ambiguous {
-          PairedModels(deskID: desk.id, prefix: prefix, names: names)
-        } else {
-          Text(name).font(.subheadline)
-        }
-        if let charge, (charge.lastKnown ?? (v.sampled.timeIntervalSince(charge.sampled) > 10))
-          || !desk.recent || charge.sampled.timeIntervalSinceNow < -150 {
-          Text("上次 " + china(charge.sampled, "MM-dd HH:mm")).font(digits(.caption)).foregroundStyle(
-            .secondary)
-        }
-      }
-      Spacer()
-      if let level = charge?.percent {
-        Text("\(level)%").font(digits(.subheadline))
-        ProgressView(value: Double(level), total: 100).frame(width: 74).accessibilityHidden(true)
-      } else if let mv = charge?.millivolts {
-        Text(String(format: "%.2f V", Double(mv) / 1000)).font(digits(.subheadline))
-      } else {
-        Text("暂无读数").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
-      }
-    }.accessibilityElement(children: ambiguous || selectable ? .contain : .combine)
-  }
   var body: some View {
     NavigationStack {
-      ScrollViewReader { proxy in
+      Group {
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
           if let v = desk.vitals {
             summary(v)
             environment(v)
             VStack(alignment: .leading, spacing: 14) {
-              Text("外设电量").font(.headline).id("batteries")
-              let items = v.batteries ?? []
-              let mice = items.filter { $0.isMouse }
-              let keyboards = items.filter { $0.isKeyboard }
-              let paired = v.pairedModels ?? [:]
-              let mouseNames = Set(paired.filter { $0.key.hasPrefix("mouse-") }.values).sorted()
-              if mouseNames.count > 1 {
-                let shown = mouseNames.contains(preferredMouse) ? [preferredMouse] : mouseNames
-                ForEach(shown, id: \.self) { name in
-                  let reading = mice.filter { ($0.model ?? paired[$0.id]) == name }
-                    .max { $0.sampled < $1.sampled }
-                  batteryRow(reading, v, mouseName: name)
-                }
-                ForEach(mice.filter { !$0.id.hasPrefix("mouse-") && $0.model == nil }) { charge in
-                  batteryRow(charge, v)
-                }
-              } else {
-                if mice.isEmpty { batteryRow(nil, v) }
-                ForEach(mice) { charge in batteryRow(charge, v) }
-              }
-              Divider()
-              if keyboards.isEmpty { batteryRow(nil, v, fallback: "logitechKeyboard") }
-              ForEach(keyboards) { charge in batteryRow(charge, v) }
-              ForEach(items.filter { !$0.isMouse && !$0.isKeyboard }) { charge in
-                Divider()
-                batteryRow(charge, v)
-              }
+              Text("外设电量").font(.headline)
+              PeripheralRows(desk: desk, v: v, classic: false)
             }.padding(.top, 5)
             systemInfo(v)
             Text((desk.recent && v.sampled.timeIntervalSinceNow > -150 ? "采样于 " : "历史快照 ") +
@@ -1243,7 +1140,6 @@ struct MachineSheet: View {
           }.padding(.horizontal, 20).padding(.vertical, 15)
         }
         .onAppear {
-          if showBatteries { proxy.scrollTo("batteries", anchor: .top) }
           withAnimation(quiet ? nil : .spring(duration: 0.54, bounce: 0.22)) { entered = true }
         }
       }
@@ -1851,5 +1747,119 @@ struct DeskFeedback: ViewModifier {
         }.transition(.opacity)
       }
     }.animation(.easeOut(duration: 0.18), value: m.result.isEmpty)
+  }
+}
+
+struct PeripheralRows: View {
+  let desk: Desk
+  let v: MacVitals
+  let classic: Bool
+  @AppStorage private var preferredMouse: String
+  init(desk: Desk, v: MacVitals, classic: Bool) {
+    self.desk = desk
+    self.v = v
+    self.classic = classic
+    _preferredMouse = AppStorage(wrappedValue: "", "preferredModel." + desk.id.uuidString + ".mouse-")
+  }
+  private func digits(_ style: Font.TextStyle) -> Font { .system(style).monospacedDigit() }
+  private func batteryRow(_ charge: AccessoryCharge?, _ v: MacVitals, fallback: String = "mouse", mouseName: String? = nil) -> some View {
+    let kind = charge?.type ?? fallback
+    let prefix = kind == "logitechKeyboard" ? "keyboard-" : "mouse-"
+    let paired = v.pairedModels ?? [:]
+    let names = Set(paired.filter { $0.key.hasPrefix(prefix) }.values).sorted()
+    let model = mouseName ?? charge?.model ?? charge.flatMap { paired[$0.id] }
+      ?? (charge == nil && names.count == 1 ? names.first : nil)
+    let ambiguous = mouseName == nil && charge == nil && names.count > 1
+    let selectable = mouseName != nil && names.count > 1
+    let name = model ?? ["mouse": "鼠标", "trackpad": "触控板", "audio": "耳机", "logitech": "罗技鼠标", "logitechKeyboard": "罗技键盘"][kind] ?? "外设"
+    let icon = kind == "audio" ? "headphones" : "rectangle.and.hand.point.up.left"
+    return HStack(spacing: 12) {
+      Group {
+        if kind == "logitechKeyboard" {
+          ZStack {
+            RoundedRectangle(cornerRadius: 3).stroke(lineWidth: 1.5).frame(width: 24, height: 15)
+            VStack(spacing: 1.6) {
+              ForEach(0..<2, id: \.self) { _ in
+                HStack(spacing: 1.5) {
+                  ForEach(0..<6, id: \.self) { _ in RoundedRectangle(cornerRadius: 0.7).frame(width: 2, height: 2) }
+                }
+              }
+              Capsule().frame(width: 11, height: 1.6)
+            }
+          }
+        } else if kind == "mouse" || kind == "logitech" {
+          ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 7).stroke(lineWidth: 1.6).frame(width: 15, height: 23)
+            Capsule().frame(width: 2.6, height: 6).padding(.top, 3)
+            Capsule().frame(width: 6, height: 1.6).offset(x: -3.7, y: 10)
+          }
+        } else { Image(systemName: icon) }
+      }.foregroundStyle(classic ? Color.accentColor : Journal.ink).frame(width: 40, height: 40).accessibilityHidden(true)
+        .background(classic ? Color.accentColor.opacity(0.1) : kind == "logitechKeyboard" ? Color(red: 1, green: 0.89, blue: 0.79)
+                       : Color(red: 0.88, green: 0.96, blue: 0.82), in: RoundedRectangle(cornerRadius: 12))
+      VStack(alignment: .leading, spacing: 3) {
+        if selectable {
+          Menu {
+            Picker("常用鼠标", selection: $preferredMouse) {
+              Text("显示全部已配对型号").tag("")
+              ForEach(names, id: \.self) { Text($0).tag($0) }
+            }
+          } label: {
+            HStack(spacing: 5) {
+              Text(name).font(.subheadline).foregroundStyle(.primary)
+              Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.tint)
+            }.frame(minHeight: charge == nil ? 44 : 24).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        } else if ambiguous {
+          PairedModels(deskID: desk.id, prefix: prefix, names: names)
+        } else {
+          Text(name).font(.subheadline)
+        }
+        if let charge, (charge.lastKnown ?? (v.sampled.timeIntervalSince(charge.sampled) > 10))
+          || !desk.recent || charge.sampled.timeIntervalSinceNow < -150 {
+          Text("上次 " + china(charge.sampled, "MM-dd HH:mm")).font(digits(.caption)).foregroundStyle(
+            .secondary)
+        }
+      }
+      Spacer()
+      if let level = charge?.percent {
+        Text("\(level)%").font(digits(.subheadline))
+        ProgressView(value: Double(level), total: 100).frame(width: 55).accessibilityHidden(true)
+      } else if let mv = charge?.millivolts {
+        Text(String(format: "%.2f V", Double(mv) / 1000)).font(digits(.subheadline))
+      } else {
+        Text("暂无读数").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+      }
+    }.frame(minHeight: 48).accessibilityElement(children: ambiguous || selectable ? .contain : .combine)
+  }
+  var body: some View {
+    VStack(spacing: 5) {
+      let items = v.batteries ?? []
+      let mice = items.filter { $0.isMouse }
+      let keyboards = items.filter { $0.isKeyboard }
+      let paired = v.pairedModels ?? [:]
+      let mouseNames = Set(paired.filter { $0.key.hasPrefix("mouse-") }.values).sorted()
+      if mouseNames.count > 1 {
+        let shown = mouseNames.contains(preferredMouse) ? [preferredMouse] : mouseNames
+        ForEach(shown, id: \.self) { name in
+          let reading = mice.filter { ($0.model ?? paired[$0.id]) == name }
+            .max { $0.sampled < $1.sampled }
+          batteryRow(reading, v, mouseName: name)
+        }
+        ForEach(mice.filter { !$0.id.hasPrefix("mouse-") && $0.model == nil }) { charge in
+          batteryRow(charge, v)
+        }
+      } else {
+        if mice.isEmpty { batteryRow(nil, v) }
+        ForEach(mice) { charge in batteryRow(charge, v) }
+      }
+      Divider()
+      if keyboards.isEmpty { batteryRow(nil, v, fallback: "logitechKeyboard") }
+      ForEach(keyboards) { charge in batteryRow(charge, v) }
+      ForEach(items.filter { !$0.isMouse && !$0.isKeyboard }) { charge in
+        Divider()
+        batteryRow(charge, v)
+      }
+    }
   }
 }

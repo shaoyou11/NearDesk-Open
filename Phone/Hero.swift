@@ -234,6 +234,7 @@ struct SignalDetails: View {
         VStack(alignment: .leading, spacing: 16) {
           SignalPlot(d: d, expanded: true, journal: journal)
           if let first = points.first, let last = points.last {
+            SignalBreakdown(d: d, journal: journal)
             Text("采样概况").font(.headline)
             VStack(spacing: 14) {
               LabeledContent("采样时段", value: china(first.id, "HH:mm:ss") + " – " + china(last.id, "HH:mm:ss"))
@@ -319,7 +320,7 @@ struct TodayCard: View {
         Text("今日在座").font(.subheadline.weight(.medium))
         Text(DeskDay.duration(day.total)).font(.system(.headline, design: .default, weight: .medium)).monospacedDigit()
           .lineLimit(1).minimumScaleFactor(0.68).contentTransition(.numericText())
-        Text("离开 \(day.spans.filter { !$0.seated }.count) 次").font(.caption).foregroundStyle(.secondary)
+        Text("离开 \(day.departures) 次").font(.caption).foregroundStyle(.secondary)
         Spacer(minLength:12)
         Text("查看详情 ›").font(.caption.weight(.medium))
       }.padding(15).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -330,64 +331,11 @@ struct TodayCard: View {
     }.buttonStyle(Press()).matchedTransitionSource(id:"today",in:zoom)
       .sheet(isPresented:$details) {
         NavigationStack {
-          List {
-            Section {
-              VStack(alignment:.leading,spacing:12) {
-                HStack {
-                  VStack(alignment:.leading,spacing:8) {
-                    Text("累计在座").font(.subheadline)
-                    Text(DeskDay.duration(day.total)).font(.title2.weight(.medium))
-                    if let current = day.current { Text("本次 " + DeskDay.duration(day.end.timeIntervalSince(current))).font(.caption) }
-                  }
-                  Spacer()
-                  Image("JournalChair").resizable().scaledToFit().frame(width:92)
-                }
-                timeline
-              }.padding(.vertical,6)
-            }.listRowBackground(Journal.orange)
-            Section {
-              ForEach(day.spans.reversed()) { span in
-                LabeledContent(span.seated ? "在座" : "离开",value:china(span.start,"HH:mm:ss")+" – "+china(span.end,"HH:mm:ss"))
-                  .font(.subheadline.monospacedDigit())
-              }
-            } footer: {
-              Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
-            }
-          }.listSectionSpacing(18).contentMargins(.top, 15, for: .scrollContent)
-            .scrollContentBackground(.hidden).background(Color(uiColor: .systemBackground))
-            .homeDetail("今日工位")
+          DayDetails(day: day, journal: true)
         }.journalZoom("today",zoom,quiet)
       }
   }
-  @ViewBuilder private var timeline: some View {
-        if day.spans.isEmpty {
-          Text("暂无可确认的在座或离开记录").font(.caption).foregroundStyle(.secondary)
-        } else {
-          GeometryReader { g in
-            let scale = g.size.width / max(1, day.end.timeIntervalSince(day.start))
-            ZStack(alignment: .leading) {
-              Capsule().fill(.secondary.opacity(0.13))
-              ForEach(day.spans) { span in
-                RoundedRectangle(cornerRadius: 3)
-                  .fill(
-                    span.seated
-                      ? (span.start == day.current.map { max(day.start, $0) }
-                        ? Color.accentColor : sea) : Color.secondary.opacity(0.23)
-                  )
-                  .frame(width: max(1, scale * span.end.timeIntervalSince(span.start)))
-                  .offset(x: scale * span.start.timeIntervalSince(day.start))
-              }
-            }.clipShape(Capsule())
-          }.frame(height: 11).accessibilityHidden(true)
-          HStack {
-            Text(china(day.start))
-            Spacer()
-            Text(china(day.start.addingTimeInterval(day.end.timeIntervalSince(day.start) / 2)))
-            Spacer()
-            Text(china(day.end))
-          }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-  }
+
 }
 
 struct ClassicEventRow: View {
@@ -476,18 +424,7 @@ struct ClassicTodayCard: View {
     }.buttonStyle(.plain)
       .sheet(isPresented: $details) {
         NavigationStack {
-          List {
-            Section {
-              LabeledContent("累计在座", value: DeskDay.duration(day.total))
-              ForEach(day.spans.reversed()) { span in
-                LabeledContent(
-                  span.seated ? "在座" : "离开",
-                  value: china(span.start, "HH:mm:ss") + " – " + china(span.end, "HH:mm:ss"))
-              }
-            } footer: {
-              Text("按北京时间和已同步的进出记录估算，截至 " + china(day.end, "HH:mm:ss") + "。浅色空白表示缺少记录，暂停期间不计时。")
-            }
-          }.contentMargins(.top, 15, for: .scrollContent).homeDetail("今日工位")
+          DayDetails(day: day, journal: false)
         }
       }
   }
@@ -503,6 +440,206 @@ struct ClassicTodayCard: View {
       Text("上次离开 " + china(span.start) + " – " + china(span.end)).font(.caption).foregroundStyle(
         .secondary
       ).fixedSize()
+    }
+  }
+}
+
+private extension DeskDay {
+  var arrival: Date? { spans.first(where: { $0.seated })?.start }
+  var departures: Int {
+    guard let arrival else { return 0 }
+    return spans.filter { !$0.seated && $0.start >= arrival }.count
+  }
+}
+
+private struct DayDetails: View {
+  let day: DeskDay
+  let journal: Bool
+  private var base: Color { Color(uiColor: journal ? .systemBackground : .systemGroupedBackground) }
+  private var card: Color { journal ? Journal.ink.opacity(0.045) : Color(uiColor: .secondarySystemGroupedBackground) }
+  private func name(_ span: DeskDay.Span) -> String {
+    if span.seated { return "在座" }
+    return span.end <= (day.arrival ?? day.end) ? "到岗前" : "离开"
+  }
+  private func stat(_ label: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text(label).font(.footnote).foregroundStyle(.secondary)
+      Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+  private func row(_ span: DeskDay.Span, compact: Bool) -> some View {
+    let label = name(span)
+    let interval = china(span.start, "HH:mm:ss") + " – " + china(span.end, "HH:mm:ss")
+    let duration = DeskDay.duration(span.end.timeIntervalSince(span.start))
+    return HStack(spacing: 9) {
+      Circle().fill(span.seated ? sea : label == "到岗前" ? Color.gray : .orange).frame(width: 9, height: 9)
+      ViewThatFits(in: .horizontal) {
+        if compact {
+          HStack(spacing: 9) {
+            Text(label).frame(minWidth: 46, alignment: .leading)
+            Text(interval).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(duration)
+          }.font(.footnote.weight(.medium)).lineLimit(1)
+        }
+        VStack(alignment: .leading, spacing: 5) {
+          HStack {
+            Text(label)
+            if day.current == span.start {
+              Text("进行中").font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
+                .background(journal ? Journal.mint : sea.opacity(0.12), in: Capsule())
+            }
+            Spacer()
+            Text(duration)
+          }.font(.subheadline.weight(.medium))
+          Text(interval).font(.footnote).foregroundStyle(.secondary)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }.monospacedDigit().padding(.vertical, compact ? 12 : 14)
+  }
+  private var all: some View {
+    let groups = Dictionary(grouping: day.spans.reversed()) { (span: DeskDay.Span) in
+      let hour = Int(china(span.start, "HH")) ?? 0
+      return hour < 12 ? 0 : hour < 18 ? 1 : 2
+    }
+    return ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        HStack {
+          Text("在座 " + DeskDay.duration(day.total)).font(.headline)
+          Spacer()
+          Text("离开 \(day.departures) 次").font(.subheadline)
+        }.padding().background(journal ? Journal.orange : card, in: RoundedRectangle(cornerRadius: 20))
+        ForEach(groups.keys.sorted(by: >), id: \.self) { group in
+          let items = groups[group] ?? []
+          HStack {
+            Text(["上午","下午","晚上"][group]).font(.headline)
+            Spacer()
+            Text("\(items.count) 段").font(.caption).foregroundStyle(.secondary)
+          }.padding(.top, 20).padding(.bottom, 5)
+          ForEach(items) { span in
+            row(span, compact: true)
+            Divider()
+          }
+        }
+        Text("按开始时间分组 · 北京时间").font(.footnote).foregroundStyle(.secondary).padding(.top, 15)
+      }.padding(18)
+    }.background(base).navigationTitle("全部时段").navigationBarTitleDisplayMode(.inline)
+  }
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack {
+            VStack(alignment: .leading, spacing: 7) {
+              Text("累计在座").font(.subheadline)
+              Text(DeskDay.duration(day.total)).font(.title2.weight(.semibold))
+              if let current = day.current {
+                Text("本次 " + DeskDay.duration(day.end.timeIntervalSince(current)) + " · " + china(current) + " 起").font(.caption)
+              }
+            }
+            Spacer()
+            if journal { Image("JournalChair").resizable().scaledToFit().frame(width: 88) }
+          }
+          timeline
+        }.padding(18).background(journal ? Journal.orange : card, in: RoundedRectangle(cornerRadius: 24))
+        if !day.spans.isEmpty {
+          HStack(spacing: 16) {
+            stat("首次到岗", day.arrival.map { china($0) } ?? "—")
+            Divider()
+            stat("到岗后离开", "\(day.departures) 次")
+          }.padding(18).background(card, in: RoundedRectangle(cornerRadius: 20))
+          VStack(spacing: 0) {
+            HStack {
+              Text(day.spans.count > 3 ? "最近时段" : "时段明细").font(.headline)
+              Spacer()
+              if day.spans.count > 3 {
+                NavigationLink { all } label: { Text("查看全部 \(day.spans.count) 段  ›").font(.subheadline.weight(.medium)).frame(minHeight: 44) }
+              }
+            }.padding(.bottom, 5)
+            ForEach(day.spans.suffix(3).reversed()) { span in
+              row(span, compact: false)
+              Divider().padding(.leading, 18)
+            }
+          }.padding(journal ? 2 : 15).background(journal ? Color.clear : card, in: RoundedRectangle(cornerRadius: 20))
+          Text("截至 " + china(day.end, "HH:mm:ss") + "，按北京时间估算。到岗前不计离开次数，暂停和缺失时段不计入在座时长。")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+      }.padding(18)
+    }.background(base).homeDetail("今日工位")
+  }
+  @ViewBuilder private var timeline: some View {
+        if day.spans.isEmpty {
+          Text("暂无可确认的在座或离开记录").font(.caption).foregroundStyle(.secondary)
+        } else {
+          GeometryReader { g in
+            let scale = g.size.width / max(1, day.end.timeIntervalSince(day.start))
+            ZStack(alignment: .leading) {
+              Capsule().fill(.secondary.opacity(0.13))
+              ForEach(day.spans) { span in
+                RoundedRectangle(cornerRadius: 3)
+                  .fill(
+                    span.seated
+                      ? (span.start == day.current.map { max(day.start, $0) }
+                        ? Color.accentColor : sea) : Color.secondary.opacity(0.23)
+                  )
+                  .frame(width: max(1, scale * span.end.timeIntervalSince(span.start)))
+                  .offset(x: scale * span.start.timeIntervalSince(day.start))
+              }
+            }.clipShape(Capsule())
+          }.frame(height: 11).accessibilityHidden(true)
+          HStack {
+            Text(china(day.start))
+            Spacer()
+            Text(china(day.start.addingTimeInterval(day.end.timeIntervalSince(day.start) / 2)))
+            Spacer()
+            Text(china(day.end))
+          }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+  }
+}
+
+struct SignalBreakdown: View {
+  let d: Desk
+  let journal: Bool
+  var body: some View {
+    let samples = d.hardware?.points ?? []
+    let end = (!d.connected || !d.recent || d.signal == nil) ? (samples.last?.id ?? d.stamp) : d.stamp
+    let values = samples.filter { (0...60).contains(end.timeIntervalSince($0.id)) }.map(\.value)
+    if let r = d.rules, let low = values.min() {
+      let wake = r.wake && !r.quick
+      let upper = wake ? r.level : r.near
+      let high = values.filter { $0 >= upper }.count
+      let far = values.filter { $0 < upper && $0 <= r.far }.count
+      let counts = [high, values.count - high - far, far]
+      let colors: [Color] = [.blue,.orange,.gray]
+      let labels = [wake ? "达到亮屏阈值" : "达到靠近阈值", "两条阈值之间", "达到离开阈值"]
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          Text("信号分布").font(.headline)
+          Spacer()
+          Text("按采样次数").font(.caption).foregroundStyle(.secondary)
+        }
+        VStack(alignment: .leading, spacing: 12) {
+          GeometryReader { g in
+            HStack(spacing: 0) {
+              ForEach(0..<3, id: \.self) { i in
+                colors[i].frame(width: g.size.width * CGFloat(counts[i]) / CGFloat(values.count))
+              }
+            }.clipShape(Capsule())
+          }.frame(height: 10).accessibilityHidden(true)
+          ForEach(0..<3, id: \.self) { i in
+            HStack {
+              Circle().fill(colors[i]).frame(width: 9, height: 9)
+              Text(labels[i])
+              Spacer()
+              Text("\(counts[i]) 次").monospacedDigit()
+            }.font(.subheadline.weight(.medium))
+          }
+          Text("最低 \(low) dBm，" + (far == 0 ? "本段未降至离开阈值。" : "达到阈值的次数不代表离开次数。"))
+            .font(.footnote).foregroundStyle(.secondary)
+        }.padding(16).background(journal ? Journal.ink.opacity(0.045) : Color(uiColor: .secondarySystemGroupedBackground),
+                                 in: RoundedRectangle(cornerRadius: 20))
+      }
     }
   }
 }

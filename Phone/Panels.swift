@@ -619,7 +619,6 @@ private struct DeviceJournal<Wake: View>: View {
   let d: Desk
   let blocked: Bool
   @AppStorage("haptics") private var haptics = true
-  @AppStorage private var preferredMouse: String
   @Environment(\.accessibilityReduceMotion) private var quiet
   @Namespace private var zoom
   @State private var route: Route?
@@ -627,7 +626,7 @@ private struct DeviceJournal<Wake: View>: View {
   @State private var editingWake = false
   @State private var showOther = false
   private enum Route: String, Identifiable {
-    case chip, chipRow, signal, mac, screen, batteries
+    case chip, chipRow, signal, mac, screen
     var id: String { rawValue }
   }
 
@@ -636,7 +635,6 @@ private struct DeviceJournal<Wake: View>: View {
     self.m = m
     self.d = d
     self.blocked = blocked
-    _preferredMouse = AppStorage(wrappedValue: "", "preferredModel." + d.id.uuidString + ".mouse-")
   }
 
   private var sample: [Int] { d.hardware?.sample ?? [] }
@@ -650,19 +648,6 @@ private struct DeviceJournal<Wake: View>: View {
   private var signalValue: String {
     let value = historical ? d.hardware?.points.last?.value : d.signal
     return value.map { "\($0) dBm" } ?? "—"
-  }
-  private var accessoryNames: String {
-    guard let v = d.vitals else { return "鼠标与键盘" }
-    let paired = v.pairedModels ?? [:]
-    let all = v.batteries ?? []
-    func model(_ prefix: String, _ devices: [AccessoryCharge]) -> String? {
-      let names = Set(paired.filter { $0.key.hasPrefix(prefix) }.values)
-      if prefix == "mouse-", names.contains(preferredMouse) { return preferredMouse }
-      if names.count > 1 { return prefix == "mouse-" ? "鼠标" : "键盘" }
-      return names.first ?? devices.first?.model
-    }
-    let names = [model("mouse-", all.filter(\.isMouse)), model("keyboard-", all.filter(\.isKeyboard))].compactMap { $0 }
-    return names.isEmpty ? "鼠标与键盘" : names.joined(separator: " · ")
   }
   private var brightness: String {
     guard d.lit else { return "已熄屏" }
@@ -706,7 +691,7 @@ private struct DeviceJournal<Wake: View>: View {
         if link { Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
       }
       .padding(.vertical, 9).frame(minHeight: 55)
-      .overlay(alignment: .bottom) { Divider().opacity(0.52) }
+      .overlay(alignment: .bottom) { Rectangle().fill(Color.secondary.opacity(0.15)).frame(height: 0.5) }
     }.contentShape(Rectangle()).accessibilityElement(children: .combine)
   }
   private func link(_ to: Route, _ icon: String, _ color: Color, _ title: String, _ value: String) -> some View {
@@ -740,7 +725,12 @@ private struct DeviceJournal<Wake: View>: View {
       if let h = d.hardware {
         link(.screen, "display", purple, h.screen.isEmpty ? "显示器" : h.screen, brightness)
       }
-      link(.batteries, "computermouse", orange, accessoryNames, "外设电量")
+      if let v = d.vitals {
+        PeripheralRows(desk: d, v: v, classic: false).padding(.vertical, 5)
+        Divider().padding(.leading, 48)
+      } else {
+        row("computermouse", orange, "外设电量", "暂无快照")
+      }
       link(.chipRow, "cpu", ice, "ESP32-C3", "设备详情")
       if let h = d.hardware {
         Button {
@@ -759,7 +749,6 @@ private struct DeviceJournal<Wake: View>: View {
         }.buttonStyle(Press())
         if showOther {
           VStack(spacing: 0) {
-            row("keyboard", orange, "TouchFish III", h.keyboard)
             row("macmini", green, "NearDesk", h.version)
             if let r = d.rules { row("power", ice, "登录时启动", r.startup ? "已开启" : "已关闭") }
           }.transition(.opacity.combined(with: .offset(y: quiet ? 0 : -6)))
@@ -770,8 +759,8 @@ private struct DeviceJournal<Wake: View>: View {
     .onChange(of: d.id) { route = nil }
     .sheet(item: $route, onDismiss: { selection = nil }) { destination in
       Group {
-        if destination == .mac || destination == .batteries {
-          MachineSheet(desk: d, showBatteries: destination == .batteries)
+        if destination == .mac {
+          MachineSheet(desk: d)
         } else {
           NavigationStack {
             Group {
@@ -835,6 +824,7 @@ private struct DeviceJournal<Wake: View>: View {
         banner(label, selection.map { "\($0.value) dBm" } ?? signalValue, "ESP32-C3   ·   " + binding)
         SignalPlot(d: d, expanded: true, journal: true, onSelect: { selection = $0 })
           .padding(.top, 16)
+        SignalBreakdown(d: d, journal: true).padding(.top, 16)
         if let r = d.rules {
           let standard = r.wake && !r.quick
           Text("信号阈值").font(.headline).padding(.top, 22).padding(.bottom, 8)
@@ -940,10 +930,16 @@ extension Connected {
         line("clock", "快照时间", china(d.stamp, "MM-dd HH:mm:ss"))
       }.slab()
       SignalPlot(d: d, expanded: true)
+      SignalBreakdown(d: d, journal: false)
+      if let v = d.vitals {
+        VStack(alignment: .leading, spacing: 10) {
+          Text("外设电量").font(.headline)
+          PeripheralRows(desk: d, v: v, classic: true)
+        }.slab()
+      }
       if let h {
         VStack(spacing: 6) {
           line("macmini", d.name, "NearDesk " + h.version)
-          line("keyboard", "TouchFish III", h.keyboard)
           line("power", "登录时启动", d.rules?.startup == true ? "已开启" : "已关闭")
         }.slab()
         panelControls(h)
