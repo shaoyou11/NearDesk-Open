@@ -83,11 +83,18 @@ struct Connected: View {
   // Reserve the dock, its inset and a small gap above the last row.
   private let dockInset: CGFloat = 2
   private var homeClearance: CGFloat { 62 + dockInset + 6 }
+  private var recentSpace: CGFloat {
+    homeHeight - historyTop - homeClearance - (classic ? 16 : 0)
+  }
+  private func extraRowHeight(_ count: Int) -> CGFloat {
+    guard count > 1, historyTop > 0, textSize <= .large else { return 0 }
+    let base = classic ? ClassicEventRow.compactHeight : (count >= 5 ? EventRow.denseHeight : 53)
+    return min(2, max(0, floor(recentSpace / CGFloat(count) - base)))
+  }
   private var recentLimit: Int {
     guard textSize <= .large, historyTop > 0 else { return 4 }
     let row = classic ? ClassicEventRow.compactHeight : EventRow.denseHeight
-    let available = homeHeight - historyTop - homeClearance - (classic ? 16 : 0)
-    return min(6, max(4, Int(available / row)))
+    return min(6, max(4, Int(recentSpace / row)))
   }
   @AppStorage("iconMotion") var iconMotion = true
   @State var securityEditor: SecurityPlan?
@@ -443,7 +450,7 @@ struct Connected: View {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
       ForEach(list) { e in
         Button { selectedEvent = e } label: {
-          EventRow(event:e,last:list.last?.id == e.id,compact:true, dense:list.count >= 5)
+          EventRow(event:e,last:list.last?.id == e.id,compact:true, dense:list.count >= 5, extraHeight:extraRowHeight(list.count))
         }.buttonStyle(Press()).matchedTransitionSource(id:e.id,in:receiptZoom)
       }
     }.padding(.horizontal, 3)
@@ -1370,7 +1377,7 @@ extension Connected {
   func classicRows(_ list: [Moment], compact: Bool = false) -> some View {
     VStack(spacing: 0) {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
-      ForEach(list) { e in ClassicEventRow(event: e, last: list.last?.id == e.id, compact: compact) }
+      ForEach(list) { e in ClassicEventRow(event: e, last: list.last?.id == e.id, compact: compact, extraHeight: compact ? extraRowHeight(list.count) : 0) }
     }.padding(.horizontal, 6).slab(8)
   }
   var classicHistory: some View {

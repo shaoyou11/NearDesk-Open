@@ -142,6 +142,7 @@ struct EventRow: View {
   let last: Bool
   var compact = false
   var dense = false
+  var extraHeight: CGFloat = 0
   static let denseHeight: CGFloat = 44
   private var symbol: (String, Color) {
     switch event.title {
@@ -165,7 +166,7 @@ struct EventRow: View {
       Text(event.title).font(.subheadline.weight(.medium))
       Spacer(minLength: 4)
       Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-    }.frame(minHeight: dense ? Self.denseHeight : (compact ? 53 : 55)).contentShape(Rectangle())
+    }.frame(minHeight: (dense ? Self.denseHeight : (compact ? 53 : 55)) + extraHeight).contentShape(Rectangle())
       .overlay(alignment: .bottom) { if !last { Divider().padding(.leading, 48).opacity(0.55) } }
   }
 }
@@ -394,6 +395,7 @@ struct ClassicEventRow: View {
   let event: Moment
   let last: Bool
   var compact = false
+  var extraHeight: CGFloat = 0
   var body: some View {
     let hue: Color =
       event.icon.contains("sun") ? .orange : event.icon.contains("lock") ? .indigo : sea
@@ -406,7 +408,7 @@ struct ClassicEventRow: View {
           hue
         ).frame(width: 28, height: 28).background(
           Color(uiColor: .secondarySystemGroupedBackground), in: Circle()
-        ).frame(minHeight: compact ? Self.compactHeight : 44)
+        ).frame(minHeight: compact ? Self.compactHeight + extraHeight : 44)
       }
       Text(event.title).font(.subheadline.weight(.medium))
       Spacer()
