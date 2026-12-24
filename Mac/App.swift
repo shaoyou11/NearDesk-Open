@@ -21,18 +21,42 @@ func brighten() -> Bool {
 }
 @main final class MenuApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
   private let attendance = NSMenuItem()
-  func menuNeedsUpdate(_ menu: NSMenu) {
-    let journal = UserDefaults.standard.object(forKey:"journalStyle") as? Bool ?? true
-    state.isHidden = journal
-    if journal {
-      let host = NSHostingView(rootView:MenuOverview(p:prefs))
-      host.setFrameSize(host.fittingSize)
-      attendance.view = host
+  private let quickPanel = NSPopover()
+  private let classicMenu = NSMenu()
+  @objc private func openPanel() {
+    guard let button = item.button else { return }
+    if quickPanel.isShown {
+      quickPanel.performClose(nil)
       return
     }
-    attendance.view = nil
+    if UserDefaults.standard.object(forKey: "journalStyle") as? Bool == false {
+      classicMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 3), in: button)
+      return
+    }
+    let overview = MenuOverview(p: prefs) { [weak self] target in
+      guard let self else { return }
+      quickPanel.performClose(nil)
+      switch target {
+      case .quit: NSApp.terminate(nil)
+      case .history: showHistory()
+      case .general:
+        showSettings()
+        DispatchQueue.main.async {
+          NotificationCenter.default.post(name: .deskGeneral, object: nil)
+        }
+      case .pair: enroll()
+      }
+    }
+    let controller = NSHostingController(rootView: overview)
+    quickPanel.behavior = .transient
+    quickPanel.contentViewController = controller
+    quickPanel.contentSize = controller.view.fittingSize
+    quickPanel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+  }
+  func menuNeedsUpdate(_ menu: NSMenu) {
     let day = DeskDay(prefs.attendanceSnapshot())
-    let current = day.current.map { "连续在座 " + DeskDay.duration(day.end.timeIntervalSince($0)) + "  ·  " } ?? ""
+    let current =
+      day.current.map { "连续在座 " + DeskDay.duration(day.end.timeIntervalSince($0)) + "  ·  " } ?? ""
     attendance.title = current + "今日累计 " + DeskDay.duration(day.total)
   }
 
@@ -91,7 +115,7 @@ func brighten() -> Bool {
   }
   @objc func showHistory() {
     showSettings()
-    DispatchQueue.main.async { NotificationCenter.default.post(name:.deskHistory,object:nil) }
+    DispatchQueue.main.async { NotificationCenter.default.post(name: .deskHistory, object: nil) }
   }
   @objc func showSettings() {
     if settings == nil {
@@ -193,7 +217,7 @@ func brighten() -> Bool {
   }
   func applicationDidFinishLaunching(_ note: Notification) {
     #if DESK_LINK
-    MacRelay.shared.start(self)
+      MacRelay.shared.start(self)
     #endif
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(focusSettings(_:)),
@@ -220,13 +244,13 @@ func brighten() -> Bool {
         return
       }
       #if DESK_LINK
-      if MacRelay.shared.applyingTiming {
-        var timing = old
-        timing.nearbySeconds = o.nearbySeconds
-        timing.idle = o.idle
-        timing.delay = o.delay
-        if timing == o { return }
-      }
+        if MacRelay.shared.applyingTiming {
+          var timing = old
+          timing.nearbySeconds = o.nearbySeconds
+          timing.idle = o.idle
+          timing.delay = o.delay
+          if timing == o { return }
+        }
       #endif
       self.access.cancel()
       self.active = o.enabled
@@ -259,9 +283,11 @@ func brighten() -> Bool {
       self, selector: #selector(dark), name: NSWorkspace.screensDidSleepNotification, object: nil)
     nc.addObserver(
       self, selector: #selector(light), name: NSWorkspace.screensDidWakeNotification, object: nil)
-    let menu = NSMenu()
+    let menu = classicMenu
     menu.delegate = self
-    for row in [state, attendance, detail, event, NSMenuItem.separator(), toggle, pair] { menu.addItem(row) }
+    for row in [state, attendance, detail, event, NSMenuItem.separator(), toggle, pair] {
+      menu.addItem(row)
+    }
     state.title = "NearDesk · 等待连接"
     detail.title = "USB · 离线"
     event.title = "NearDesk 已启动"
@@ -273,7 +299,8 @@ func brighten() -> Bool {
     pair.target = self
     pair.action = #selector(enroll)
     pair.isHidden = true
-    menu.addItem(withTitle:"运行记录…",action:#selector(showHistory),keyEquivalent:"").target = self
+    menu.addItem(withTitle: "运行记录…", action: #selector(showHistory), keyEquivalent: "").target =
+      self
     let prefsItem = menu.addItem(
       withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",")
     prefsItem.target = self
@@ -292,7 +319,8 @@ func brighten() -> Bool {
     menu.addItem(.separator())
     menu.addItem(
       withTitle: "退出 NearDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item.menu = menu
+    item.button?.target = self
+    item.button?.action = #selector(openPanel)
     icon("iphone.slash")
     if CommandLine.arguments.contains("--settings") { showSettings() }
     timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
@@ -460,7 +488,9 @@ func brighten() -> Bool {
     let wasAway = detector.away
     let action = detector.step(
       a, now: now, idle: idleTime(), locked: locked(), options: prefs.options)
-    if action == .wake && !prefs.testing { wakeDisplay(early: prefs.options.quick && !detector.home) }
+    if action == .wake && !prefs.testing {
+      wakeDisplay(early: prefs.options.quick && !detector.home)
+    }
     SignalTrace.shared.record(a, detector: detector, action: action, options: prefs.options)
     if !wasHome && detector.home { prefs.log(wasAway ? "回到工位" : "确认在座") }
     if !wasAway && detector.away { prefs.log("确认离开") }

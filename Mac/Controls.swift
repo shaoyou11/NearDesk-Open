@@ -209,6 +209,7 @@ struct DeskSegments<Value: Hashable>: View {
   let label: (Value) -> String
   @Environment(\.deskTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduced
+  @Environment(\.journalStyle) private var journal
   @Namespace private var highlight
 
   var body: some View {
@@ -220,7 +221,9 @@ struct DeskSegments<Value: Hashable>: View {
           withAnimation(reduced ? nil : .snappy(duration: 0.2)) { selection = option }
         } label: {
           Text(label(option)).monospacedDigit().fontWeight(active ? .semibold : .regular)
-            .foregroundStyle(active ? Color.white : Color.primary)
+            .foregroundStyle(
+              journal ? (active ? Paper.green : Paper.ink) : (active ? Color.white : Color.primary)
+            )
             .frame(maxWidth: .infinity, minHeight: 28)
             .contentShape(Rectangle())
         }.buttonStyle(DeskPress())
@@ -229,7 +232,8 @@ struct DeskSegments<Value: Hashable>: View {
               RoundedRectangle(cornerRadius: 8)
                 .fill(
                   LinearGradient(
-                    colors: theme.gradient, startPoint: .leading, endPoint: .trailing)
+                    colors: journal ? [Paper.base, Paper.base] : theme.gradient,
+                    startPoint: .leading, endPoint: .trailing)
                 )
                 .matchedGeometryEffect(id: "selected", in: highlight)
             }

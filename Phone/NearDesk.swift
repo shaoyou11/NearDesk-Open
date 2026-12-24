@@ -89,9 +89,11 @@ struct Connected: View {
   // Reserve the dock, its inset and a small gap above the last row.
   private let dockInset: CGFloat = 2
   private var homeClearance: CGFloat { 62 + dockInset + 6 }
-  private var fitsFive: Bool {
-    let needed = classic ? 16 + 5 * ClassicEventRow.compactHeight : 5 * EventRow.denseHeight
-    return textSize <= .large && historyTop > 0 && homeHeight - historyTop >= homeClearance + needed
+  private var recentLimit: Int {
+    guard textSize <= .large, historyTop > 0 else { return 4 }
+    let row = classic ? ClassicEventRow.compactHeight : EventRow.denseHeight
+    let available = homeHeight - historyTop - homeClearance - (classic ? 16 : 0)
+    return min(6, max(4, Int(available / row)))
   }
   @AppStorage("iconMotion") var iconMotion = true
   @State var securityEditor: SecurityPlan?
@@ -234,7 +236,7 @@ struct Connected: View {
   {
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: index == 0 ? 11 : 14) {
           HStack {
             Text(title).font(.system(size: 28, weight: .bold))
             Spacer()
@@ -414,7 +416,7 @@ struct Connected: View {
       layout {
         TodayCard(day:day)
         JournalSignal(d:d)
-      }.frame(height: textSize.isAccessibilitySize ? 430 : 160)
+      }.frame(height: textSize.isAccessibilitySize ? 430 : 156)
       HStack {
         Text("最近动态").font(.headline)
         Spacer()
@@ -429,7 +431,7 @@ struct Connected: View {
           }
         }.font(.subheadline).foregroundStyle(Journal.paper(0x217653, 0xB8F4CD))
       }.padding(.horizontal, 3)
-      rows(DeskDay.summary(d.events, limit: fitsFive ? 5 : 4))
+      rows(DeskDay.summary(d.events, limit: recentLimit))
         .onGeometryChange(for: CGFloat.self) { g in
           g.frame(in: .named("deskContent")).minY
         } action: { historyTop = $0 }
@@ -447,7 +449,7 @@ struct Connected: View {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
       ForEach(list) { e in
         Button { selectedEvent = e } label: {
-          EventRow(event:e,last:list.last?.id == e.id,compact:true, dense:list.count == 5)
+          EventRow(event:e,last:list.last?.id == e.id,compact:true, dense:list.count >= 5)
         }.buttonStyle(Press()).matchedTransitionSource(id:e.id,in:receiptZoom)
       }
     }.padding(.horizontal, 3)
@@ -1364,7 +1366,7 @@ extension Connected {
           }
         }.font(.subheadline)
       }.padding(.horizontal, 3)
-      classicRows(DeskDay.summary(d.events, limit: fitsFive ? 5 : 4), compact: true)
+      classicRows(DeskDay.summary(d.events, limit: recentLimit), compact: true)
         .onGeometryChange(for: CGFloat.self) { g in
           g.frame(in: .named("deskContent")).minY
         } action: { historyTop = $0 }

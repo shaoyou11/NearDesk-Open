@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 
 enum Paper {
@@ -14,6 +15,7 @@ enum Paper {
   static let base = color(0xFFFFFF, 0x171D1B)
   static let soft = color(0xF4F7F6, 0x242E2A)
   static let green = color(0x176E50, 0xB1EFCF)
+  static let selected = color(0xD6F4C1, 0x254533)
   static let lime = color(0xC5EEA8, 0x254533)
   static let peach = color(0xFFD2B4, 0x50372B)
   static let sky = color(0xC4E4FF, 0x203D55)
@@ -31,6 +33,7 @@ extension Preferences {
 }
 
 struct StylePicker: View {
+  let machine: String
   @Binding var journal: Bool
   var body: some View {
     HStack(spacing: 14) {
@@ -43,25 +46,28 @@ struct StylePicker: View {
               Text(colored ? "彩色手账" : "经典卡片").font(.headline)
               Spacer()
               Image(systemName: colored == journal ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(colored == journal ? Color.accentColor : .secondary)
+                .foregroundStyle(colored == journal ? Paper.green : .secondary)
             }
             HStack {
               VStack(alignment: .leading, spacing: 3) {
-                Text("NearDesk").font(.caption)
-                Text("2:30").font(.title2.weight(.medium))
+                Text(machine).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text("2:30").font(.system(size: 25, weight: .medium))
               }
               Spacer()
               if colored {
                 Image("JournalMac").resizable().scaledToFit().frame(width: 78)
               } else {
-                Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(.tint)
+                Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(Paper.green)
               }
             }.padding(.horizontal, 16).frame(height: 64)
               .background(colored ? Paper.lime : Paper.base, in: RoundedRectangle(cornerRadius: 12))
-          }.padding(12).background(Paper.soft, in: RoundedRectangle(cornerRadius: 17))
-            .overlay(
-              RoundedRectangle(cornerRadius: 17).stroke(
-                .tint, lineWidth: colored == journal ? 1.5 : 0))
+          }.padding(15).background(
+            colored && journal ? Paper.lime.opacity(0.32) : Paper.soft,
+            in: RoundedRectangle(cornerRadius: 17)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 17).stroke(
+              Paper.green, lineWidth: colored == journal ? 1.5 : 0))
         }.buttonStyle(DeskPress()).accessibilityLabel(colored ? "彩色手账" : "经典卡片")
           .accessibilityValue(colored == journal ? "已选" : "未选")
       }
@@ -175,19 +181,114 @@ struct MachineStatus: View {
   }
 }
 
+extension Notification.Name {
+  static let deskGeneral = Notification.Name("NearDesk.ShowGeneral")
+}
+
 struct MenuOverview: View {
-  let p: Preferences
+  enum Target { case general, history, quit, pair }
+  @ObservedObject var p: Preferences
+  let action: (Target) -> Void
+
+  private func line<T: View>(_ icon: String, _ label: String, @ViewBuilder end: () -> T)
+    -> some View
+  {
+    HStack(spacing: 12) {
+      Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Paper.green)
+        .frame(width: 22, height: 22)
+      Text(label).font(.system(size: 14, weight: .medium))
+      Spacer()
+      end()
+    }.padding(.horizontal, 10).frame(height: 40).contentShape(Rectangle())
+  }
   var body: some View {
-    TimelineView(.everyMinute) { _ in
+    TimelineView(.periodic(from: .now, by: 1)) { _ in
       let day = DeskDay(p.attendanceSnapshot())
-      VStack(spacing: 8) {
-        DeskHero(p: p, day: day, compact: true)
+      VStack(spacing: 0) {
         HStack {
-          Text("今日累计 " + DeskDay.duration(day.total))
+          Text("NearDesk").font(.system(size: 19, weight: .semibold))
+          Spacer()
+          Button {
+            action(.general)
+          } label: {
+            Image(systemName: "gearshape").font(.system(size: 18, weight: .medium)).frame(
+              width: 28, height: 28)
+          }.accessibilityLabel("通用设置")
+        }.padding(.horizontal, 5).frame(height: 42)
+        DeskHero(p: p, day: day, compact: true).padding(.vertical, 9)
+        HStack {
+          VStack(alignment: .leading, spacing: 3) {
+            Text("今日累计").foregroundStyle(.secondary).font(.system(size: 12))
+            Text(DeskDay.duration(day.total)).font(.system(size: 16, weight: .medium))
+          }
           Spacer()
           Text("离开 \(day.spans.filter { !$0.seated }.count) 次")
-        }.padding(10).background(Paper.soft, in: RoundedRectangle(cornerRadius: 12))
-      }.foregroundStyle(Paper.ink).padding(8).frame(width: 326)
+        }.padding(.horizontal, 14).frame(height: 66).background(
+          Paper.soft, in: RoundedRectangle(cornerRadius: 13)
+        )
+        .padding(.bottom, 8)
+        line("dot.radiowaves.left.and.right", "蓝牙信号") {
+          Text(
+            p.mode < 0
+              ? "C3 离线"
+              : p.detail.components(separatedBy: " · ").first!.replacingOccurrences(
+                of: "信号 ", with: "")
+          )
+          .foregroundStyle(.secondary).monospacedDigit().help(p.detail)
+        }
+        line("desktopcomputer", "工位感知") {
+          Toggle("工位感知", isOn: $p.options.enabled).labelsHidden().toggleStyle(.switch).tint(
+            Paper.green)
+        }
+        if p.mode == 0 {
+          Button {
+            action(.pair)
+          } label: {
+            line("iphone", "开启 3 分钟配对") { Image(systemName: "chevron.right") }
+          }
+        }
+        Button {
+          action(.history)
+        } label: {
+          line("clock.arrow.circlepath", "运行记录") { Image(systemName: "chevron.right") }
+        }
+        Divider().padding(.horizontal, 8)
+        Button {
+          action(.quit)
+        } label: {
+          line("power", "退出 NearDesk") { EmptyView() }
+        }
+      }.buttonStyle(.plain).foregroundStyle(Paper.ink).padding(13).frame(width: 326).background(
+        Paper.base)
+    }
+  }
+}
+
+private struct JournalTrack: View {
+  let day: DeskDay
+  var body: some View {
+    let duration = max(1, day.end.timeIntervalSince(day.start))
+    VStack(spacing: 14) {
+      GeometryReader { g in
+        ZStack(alignment: .leading) {
+          Capsule().fill(Paper.ink.opacity(0.10))
+          ForEach(day.spans.filter(\.seated)) { span in
+            Capsule().fill(Paper.green).frame(
+              width: g.size.width * span.end.timeIntervalSince(span.start) / duration
+            )
+            .offset(x: g.size.width * span.start.timeIntervalSince(day.start) / duration)
+          }
+        }
+      }.frame(height: 11)
+      HStack {
+        ForEach(0..<5, id: \.self) { i in
+          if i > 0 { Spacer() }
+          let tick = day.start.addingTimeInterval(duration * Double(i) / 4)
+          Text(
+            i == 4 && SecurityPlan.key(tick) != SecurityPlan.key(day.start)
+              ? "24:00" : AttendanceCard.clock.string(from: tick))
+        }
+      }.font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).padding(.top, -6)
     }
   }
 }
@@ -232,7 +333,7 @@ struct JournalHome: View {
               HStack {
                 Text("蓝牙信号").font(.headline)
                 Spacer()
-                Text(p.detail).font(.callout).monospacedDigit().lineLimit(1)
+                Text(p.detail.components(separatedBy: " · ").first ?? p.detail).help(p.detail).font(.callout).monospacedDigit().lineLimit(1)
               }
               if p.points.isEmpty {
                 Label("等待蓝牙采样", systemImage: "waveform").foregroundStyle(.secondary).frame(
@@ -260,7 +361,19 @@ struct JournalHome: View {
             }.padding()
           }
         }.frame(height: 152)
-        AttendanceCard(p: p, date: nil)
+        VStack(spacing: 10) {
+          HStack {
+            Text("今日轨迹").font(.headline)
+            Spacer()
+            if let last = day.spans.last(where: { !$0.seated }) {
+              Text("上次离开 " + AttendanceCard.clock.string(from: last.start) + " – "
+                + (last.end == day.end ? "现在" : AttendanceCard.clock.string(from: last.end)))
+                .foregroundStyle(.secondary).monospacedDigit()
+            }
+          }
+          JournalTrack(day: day)
+        }.padding(.horizontal, 16).padding(.vertical, 12)
+          .background(Paper.soft, in: RoundedRectangle(cornerRadius: 18))
         HStack {
           Text("最近事件").font(.headline)
           Spacer()
@@ -346,8 +459,10 @@ struct WeekPicker: View {
         } label: {
           VStack(spacing: 1) {
             Text(["一", "二", "三", "四", "五", "六", "日"][i]).font(.caption)
-            Text(String(calendar.component(.day, from: d))).font(.headline)
-            Circle().frame(width: 4, height: 4).opacity(marks.contains(SecurityPlan.key(d)) ? 1 : 0)
+            Text(String(calendar.component(.day, from: d))).font(
+              .system(size: 19, weight: .semibold))
+            Circle().fill(selected ? Paper.lime : Paper.green).frame(width: 5, height: 5).opacity(
+              marks.contains(SecurityPlan.key(d)) ? 1 : 0)
           }.padding(.vertical, 6).frame(maxWidth: .infinity)
             .foregroundStyle(selected ? Paper.base : Paper.ink)
             .background(selected ? Paper.green : Paper.base, in: RoundedRectangle(cornerRadius: 12))
@@ -359,6 +474,310 @@ struct WeekPicker: View {
         Image(systemName: "chevron.right")
       }
       .disabled(first.addingTimeInterval(604800) > Date()).accessibilityLabel("下一周")
-    }.padding(8).background(Paper.soft, in: RoundedRectangle(cornerRadius: 16))
+    }.buttonStyle(.plain).padding(12).background(Paper.soft, in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+struct JournalRecords: View {
+  @ObservedObject var p: Preferences
+  @Binding var date: Date?
+  @Binding var filter: EventKind
+  @State private var picker = false
+  @State private var details = false
+  static func format(_ format: String) -> DateFormatter {
+    let f = DateFormatter()
+    f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    f.dateFormat = format
+    return f
+  }
+  static let month = format("yyyy 年 M 月")
+  static let day = format("M 月 d 日")
+  static let clock = format("HH:mm:ss")
+  static let full = format("MM-dd HH:mm:ss")
+  var calendar: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 14) {
+        Button {
+          picker.toggle()
+        } label: {
+          HStack {
+            Text(date ?? Date(), formatter: Self.month).font(.system(size: 17, weight: .semibold))
+            Image(systemName: "chevron.down")
+          }
+        }.popover(isPresented: $picker) {
+          VStack {
+            DatePicker(
+              "查看日期",
+              selection: Binding(
+                get: { date ?? Date() },
+                set: {
+                  date = $0
+                  picker = false
+                }), in: ...Date(), displayedComponents: .date
+            )
+            .datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "zh_CN"))
+            .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai")!)
+            Button("全部日期") {
+              date = nil
+              picker = false
+            }.buttonStyle(.bordered)
+          }.padding()
+        }
+        Text("北京时间").foregroundStyle(.secondary)
+        Spacer()
+        Button("今天") { date = Date() }.foregroundStyle(Paper.green).padding(.horizontal, 15).frame(
+          height: 28
+        ).background(Paper.base, in: Capsule())
+      }.padding(.horizontal, 17).padding(.top, 10)
+      WeekPicker(date: $date, entries: p.entries)
+    }.buttonStyle(.plain).background(Paper.soft, in: RoundedRectangle(cornerRadius: 18))
+  }
+  func summary(_ day: DeskDay) -> some View {
+    let away = day.spans.filter { !$0.seated }
+    let elapsed = away.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) }
+    return VStack(spacing: 14) {
+      HStack(alignment: .center, spacing: 24) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("累计在座").font(.system(size: 14, weight: .medium))
+          Text(DeskDay.duration(day.total)).font(.system(size: 23, weight: .medium))
+            .monospacedDigit()
+        }
+        Text("离开 \(away.count) 次    ·    共 " + DeskDay.duration(elapsed)).foregroundStyle(
+          Paper.green)
+        Spacer()
+        Button("分段明细  ›") { details = true }.buttonStyle(.plain).foregroundStyle(Paper.green)
+          .padding(.horizontal, 16).frame(height: 32).background(Paper.base, in: Capsule())
+          .popover(isPresented: $details) { DayDetails(day: day) }
+      }
+      JournalTrack(day: day)
+    }.padding(.horizontal, 20).padding(.vertical, 15).background(
+      Paper.color(0xEAF9DF, 0x254533), in: RoundedRectangle(cornerRadius: 18))
+  }
+  func row(_ entry: Entry) -> some View {
+    let kind = EventKind(entry.text)
+    let unlocked = entry.text.contains("解除锁定") || entry.text.contains("解锁")
+    let away = entry.text.contains("离开")
+    let dim = entry.text.contains("关闭") || entry.text.contains("熄")
+    let pair: (String, Color) =
+      switch kind {
+      case .lock: unlocked ? ("lock.open", Paper.lime) : ("lock", Paper.violet)
+      case .seat: away ? ("figure.walk", Paper.peach) : ("dot.radiowaves.left.and.right", Paper.sky)
+      case .screen: dim ? ("moon", Paper.sky) : ("sun.max", Paper.peach)
+      default: (kind.symbol, kind.color)
+      }
+    let names = [
+      "已确认系统锁屏": "Mac 已锁定", "已确认系统解除锁定": "Mac 已解锁", "系统报告显示器开启": "屏幕亮起", "系统报告显示器已关闭": "屏幕熄灭",
+      "确认离开": "离开工位",
+    ]
+    return HStack(spacing: 14) {
+      Image(systemName: pair.0).font(.system(size: 16, weight: .medium)).frame(
+        width: 33, height: 33
+      ).background(pair.1, in: RoundedRectangle(cornerRadius: 11))
+      HStack {
+        Text(names[entry.text] ?? entry.text).help(entry.text)
+        Spacer()
+        Text(entry.date, formatter: date == nil ? Self.full : Self.clock).monospacedDigit()
+          .foregroundStyle(.secondary).help(SettingsView.format.string(from: entry.date))
+      }.frame(minHeight: 46).overlay(alignment: .bottom) { Rectangle().fill(Paper.ink.opacity(0.09)).frame(height: 1) }
+    }.font(.system(size: 14, weight: .medium))
+  }
+  var body: some View {
+    let key = date.map(SecurityPlan.key)
+    let entries = p.entries.filter {
+      (key == nil || SecurityPlan.key($0.date) == key)
+        && (filter == .all || EventKind($0.text) == filter)
+    }
+    return VStack(spacing: 14) {
+      calendar
+      if let date {
+        TimelineView(.everyMinute) { _ in summary(DeskDay(p.attendanceSnapshot(), on: date)) }
+      }
+      HStack(spacing: 10) {
+        ForEach(EventKind.allCases, id: \.self) { kind in
+          Button {
+            filter = kind
+          } label: {
+            Text(kind.rawValue).frame(width: 66, height: 30).foregroundStyle(
+              kind == filter ? Paper.green : Paper.ink.opacity(0.68)
+            )
+            .background(kind == filter ? Paper.selected : Paper.soft, in: Capsule())
+          }.buttonStyle(DeskPress())
+        }
+        Spacer()
+        Text(date.map { Self.day.string(from: $0) } ?? "全部日期").foregroundStyle(.secondary)
+      }.font(.system(size: 14, weight: .medium))
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(entries) { row($0) }
+          if entries.isEmpty { Text("暂无符合条件的记录").foregroundStyle(.secondary).padding() }
+        }
+      }.frame(maxHeight: .infinity)
+    }.padding(.horizontal, 27).padding(.top, 16).padding(.bottom, 12)
+  }
+}
+
+struct MacRelease: Decodable {
+  struct Asset: Decodable {
+    let id: Int
+    let name: String
+    let digest: String?
+  }
+  let tag_name: String
+  let draft, prerelease: Bool
+  let assets: [Asset]
+
+  static var privateRepo: String? {
+    Bundle.main.object(forInfoDictionaryKey: "PrivateMacRepository") as? String
+  }
+  static var linked: Bool { privateRepo != nil }
+  static var repo: String { privateRepo ?? "shaoyou11/NearDesk-Open" }
+  static var current: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+  }
+  var version: String { String(tag_name.dropFirst("mac-v".count)) }
+
+  static func numbers(_ version: String) -> [Int]? {
+    let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+    let values = parts.compactMap { Int($0) }
+    guard parts.count == 3, values.count == 3, values.allSatisfy({ $0 >= 0 }),
+      values.map(String.init).joined(separator: ".") == version
+    else { return nil }
+    return values
+  }
+  func newer(than current: String) -> Bool {
+    guard !draft, !prerelease, tag_name.hasPrefix("mac-v"),
+      let local = Self.numbers(current), let remote = Self.numbers(version)
+    else { return false }
+    return local.lexicographicallyPrecedes(remote)
+  }
+  var package: Asset? {
+    assets.first {
+      $0.name == "NearDesk-\(version)-macOS.zip" && $0.digest?.hasPrefix("sha256:") == true
+    }
+  }
+  static func fetch(_ path: String, binary: Bool = false) async throws -> Data {
+    let route = "repos/\(repo)/releases" + path
+    let accept = binary ? "application/octet-stream" : "application/vnd.github+json"
+    if linked {
+      // Let the installed GitHub CLI handle private repository authentication.
+      return try await Task.detached(priority: .utility) {
+        let job = Process()
+        guard
+          let cli = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first(
+            where: FileManager.default.isExecutableFile(atPath:))
+        else { throw URLError(.userAuthenticationRequired) }
+        job.executableURL = URL(fileURLWithPath: cli)
+        job.arguments = ["api", "--hostname", "github.com", "-H", "Accept: " + accept, route]
+        job.environment = [
+          "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+          "GH_PROMPT_DISABLED": "1",
+        ]
+        job.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
+        let pipe = Pipe()
+        job.standardOutput = pipe
+        job.standardError = FileHandle.nullDevice
+        job.standardInput = FileHandle.nullDevice
+        try job.run()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+          if job.isRunning { job.terminate() }
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        job.waitUntilExit()
+        guard job.terminationStatus == 0 else { throw URLError(.cannotLoadFromNetwork) }
+        return data
+      }.value
+    }
+    var request = URLRequest(
+      url: URL(string: "https://api.github.com/" + route)!,
+      cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40)
+    request.setValue(accept, forHTTPHeaderField: "Accept")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+      throw URLError(.badServerResponse)
+    }
+    return data
+  }
+  static func latest() async throws -> MacRelease {
+    let releases = try JSONDecoder().decode(
+      [MacRelease].self, from: try await fetch("?per_page=30"))
+    guard
+      let item = releases.filter({ $0.newer(than: "0.0.0") }).max(by: { $1.newer(than: $0.version) }
+      )
+    else { throw URLError(.resourceUnavailable) }
+    return item
+  }
+  func download() async throws -> URL {
+    guard let asset = package else { throw URLError(.badServerResponse) }
+    let data = try await Self.fetch("/assets/\(asset.id)", binary: true)
+    let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    guard asset.digest == "sha256:" + hash else { throw URLError(.cannotDecodeRawData) }
+    let dir = try FileManager.default.url(
+      for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let file = dir.appendingPathComponent(asset.name)
+    if FileManager.default.fileExists(atPath: file.path), try Data(contentsOf: file) == data {
+      return file
+    }
+    try data.write(to: file, options: .withoutOverwriting)
+    return file
+  }
+}
+
+@MainActor final class UpdateModel: ObservableObject {
+  static let shared = UpdateModel()
+  @Published var busy = false
+  @Published var message = ""
+  @Published var next: MacRelease?
+  func run() {
+    #if DESK_LINK
+    guard MacRelease.linked else {
+      message = "自行签名的联动版请从源码更新"
+      return
+    }
+    #endif
+    guard !busy else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        if let next {
+          let file = try await next.download()
+          NSWorkspace.shared.activateFileViewerSelecting([file])
+          message = "已校验下载包，请退出后替换应用"
+          self.next = nil
+        } else {
+          let latest = try await MacRelease.latest()
+          if latest.newer(than: MacRelease.current) {
+            guard latest.package != nil else {
+              message = "新版安装包暂不可用"
+              return
+            }
+            self.next = latest
+            message = "发现新版本"
+          } else {
+            message = "已是最新版本"
+          }
+        }
+      } catch {
+        message =
+          next != nil
+          ? "下载失败，请检查网络或同名文件" : (MacRelease.linked ? "检查失败，请确认网络和 gh 登录" : "暂无法获取 GitHub 版本")
+      }
+    }
+  }
+}
+struct UpdateButton: View {
+  @ObservedObject private var model = UpdateModel.shared
+  var body: some View {
+    HStack(spacing: 10) {
+      Text(model.busy ? (model.next == nil ? "正在检查…" : "正在下载…") : model.message).font(.callout)
+        .foregroundStyle(.secondary)
+      Button {
+        model.run()
+      } label: {
+        Label(model.next.map { "下载 " + $0.version } ?? "检查更新", systemImage: "arrow.down.circle")
+          .padding(.horizontal, 14).frame(height: 34).background(Paper.soft, in: Capsule())
+      }.buttonStyle(DeskPress()).foregroundStyle(Paper.green).disabled(model.busy)
+        .help("当前版本 " + MacRelease.current + " · GitHub Releases")
+    }
   }
 }

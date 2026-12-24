@@ -47,6 +47,7 @@ struct SettingsView: View {
       appearance == "自动" ? nil : NSAppearance(named: appearance == "深色" ? .darkAqua : .aqua)
   }
   @ObservedObject var p: Preferences
+  @AppStorage("journalAccent") private var journalAccent = DeskTheme.pine
   @AppStorage("journalStyle") private var journal = true
   @AppStorage("deskMotion") private var animate = true
   @State private var filter = EventKind.all
@@ -65,42 +66,52 @@ struct SettingsView: View {
   ]
   @ViewBuilder private var navigation: some View {
     ForEach([0, 1, 7, 8, 2, 3, 4, 5, 6], id: \.self) { i in
-      if i == 3 || i == 5 { Divider().padding(.vertical, 4) }
+      if i == 2 || i == 5 { Divider().padding(.vertical, 4) }
       Button {
         withAnimation(motion) { tab = i }
       } label: {
         HStack(spacing: 10) {
-          Image(systemName: symbols[i]).symbolEffect(
+          Image(
+            systemName: journal
+              ? [
+                "desktopcomputer", "lock", "antenna.radiowaves.left.and.right", "keyboard",
+                "display", "clock.arrow.circlepath", "gearshape", "lock.open", "bell",
+              ][i] : symbols[i]
+          ).font(.system(size: journal ? 16 : 13, weight: .medium)).symbolEffect(
             .bounce, options: .nonRepeating, value: tab == i && animate && !reduceMotion
           ).frame(width: 22).foregroundStyle(
-            tab == i ? (journal ? Paper.green : Color.white) : theme.accent(scheme))
-          Text(titles[i])
+            tab == i
+              ? (journal ? Paper.green : Color.white) : (journal ? Paper.ink : theme.accent(scheme))
+          )
+          Text(titles[i]).font(
+            .system(size: journal ? 14 : 13, weight: journal ? .medium : .regular))
           Spacer()
-        }.padding(10).contentShape(Rectangle()).background {
-          if tab == i {
-            RoundedRectangle(cornerRadius: 12).fill(
-              LinearGradient(
-                colors: journal ? [Paper.lime, Paper.lime] : theme.gradient,
-                startPoint: .leading, endPoint: .trailing)
-            ).matchedGeometryEffect(id: "selection", in: selection)
-          } else if hover == i {
-            RoundedRectangle(cornerRadius: 12).fill(.secondary.opacity(0.08))
-          }
-        }.onHover { over in hover = over ? i : nil }
+        }.padding(.horizontal, 12).frame(height: journal ? 39 : 36).contentShape(Rectangle())
+          .background {
+            if tab == i {
+              RoundedRectangle(cornerRadius: 12).fill(
+                LinearGradient(
+                  colors: journal ? [Paper.selected, Paper.selected] : theme.gradient,
+                  startPoint: .leading, endPoint: .trailing)
+              ).matchedGeometryEffect(id: "selection", in: selection)
+            } else if hover == i {
+              RoundedRectangle(cornerRadius: 12).fill(.secondary.opacity(0.08))
+            }
+          }.onHover { over in hover = over ? i : nil }
       }.buttonStyle(DeskPress()).foregroundStyle(
-        tab == i ? (journal ? Paper.green : Color.white) : Color.primary)
+        tab == i ? (journal ? Paper.green : Color.white) : (journal ? Paper.ink : Color.primary))
     }
   }
   var body: some View {
     HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 5) {
+      VStack(alignment: .leading, spacing: journal ? 7 : 5) {
         HStack {
           if !journal { Spacer() }
           Text("NearDesk").font(
-            .system(size: journal ? 22 : 15, weight: .semibold, design: .rounded)
+            .system(size: journal ? 23 : 15, weight: .semibold, design: .default)
           )
           .foregroundStyle(journal ? Paper.ink : Color.secondary)
-        }.frame(height: journal ? 62 : 24, alignment: .bottom).padding(.leading, journal ? 10 : 0)
+        }.frame(height: journal ? 76 : 24, alignment: .bottom).padding(.leading, journal ? 10 : 0)
           .padding(.bottom, 12)
         navigation
         Spacer()
@@ -112,12 +123,13 @@ struct SettingsView: View {
             Text(p.mode < 0 ? "C3 离线" : "C3 已连接").font(.callout.weight(.medium))
             Spacer()
             Image(systemName: "info.circle").foregroundStyle(.secondary)
-          }.padding(10).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 11))
+          }.padding(10).foregroundStyle(.secondary).background(
+            .primary.opacity(journal ? 0 : 0.045), in: RoundedRectangle(cornerRadius: 11))
         }.buttonStyle(DeskPress()).popover(isPresented: $details, arrowEdge: .trailing) {
           C3Details(p: p)
         }
-      }.padding(14).frame(width: 194).frame(maxHeight: .infinity).background(.ultraThinMaterial)
-        .background(journal ? Paper.soft : Color.clear)
+      }.padding(12).frame(width: 194).frame(maxHeight: .infinity).background(
+        journal ? Paper.soft : Color(nsColor: .windowBackgroundColor))
       Divider()
       VStack(alignment: .leading, spacing: 0) {
         if tab == 3 {
@@ -126,12 +138,21 @@ struct SettingsView: View {
           HStack(spacing: 10) {
             if !journal {
               DeskBadge(symbol: symbols[tab])
-            } else if [2, 5, 6].contains(tab) {
-              Image(tab == 2 ? "JournalChip" : tab == 5 ? "JournalCalendar" : "JournalGear")
-                .resizable().scaledToFit().frame(width: 44, height: 40).accessibilityHidden(true)
             }
-            Text(titles[tab]).font(.system(size: 21, weight: .semibold))
+            Text(titles[tab]).font(.system(size: journal ? 23 : 21, weight: .semibold))
             Spacer()
+            if tab == 5 && journal {
+              Button {
+                NSWorkspace.shared.activateFileViewerSelecting([SignalTrace.file])
+              } label: {
+                HStack {
+                  Text("蓝牙信号日志")
+                  Image(systemName: "arrow.up.right")
+                }
+                .padding(.horizontal, 16).frame(height: 34).background(Paper.soft, in: Capsule())
+              }.buttonStyle(DeskPress()).foregroundStyle(Paper.green).help("在访达中查看本机信号日志")
+            }
+            if tab == 6 { UpdateButton() }
             if tab == 0 && journal && p.mode == 0 { Button("开始配对") { p.pair?() } }
             if tab == 0 && journal && p.mode == 1 {
               Text("在 iPhone 蓝牙设置里选择 Desk C3").foregroundStyle(.secondary)
@@ -153,7 +174,11 @@ struct SettingsView: View {
           } else if tab == 4 {
             DisplayPane()
           } else if tab == 5 {
-            history
+            if journal {
+              JournalRecords(p: p, date: $historyDate, filter: $filter)
+            } else {
+              history
+            }
           } else {
             DeskPage {
               switch tab {
@@ -171,20 +196,27 @@ struct SettingsView: View {
       .frame(width: 745, height: 658, alignment: .topLeading).background(
         (journal ? Paper.base : Color(nsColor: .windowBackgroundColor)).overlay(
           theme.accent(scheme).opacity(journal ? 0 : (scheme == .dark ? 0.025 : 0.035))))
-    }.frame(width: 940, height: 658).ignoresSafeArea().environment(\.deskTheme, theme)
-      .foregroundStyle(journal ? Paper.ink : Color.primary)
-      .tint(theme.accent(scheme))
-      .environment(\.journalStyle, journal)
-      .onReceive(NotificationCenter.default.publisher(for: .deskHistory)) { _ in
-        tab = 5
-        historyDate = Date()
-        filter = .all
-      }
-      .transaction { if !animate { $0.disablesAnimations = true } }
-      .onChange(of: appearance, initial: true) { _, _ in updateAppearance() }
-      .onAppear { p.live = tab == 0 || tab == 2 }
-      .onChange(of: tab) { _, next in p.live = next == 0 || next == 2 }
-      .onDisappear { p.live = false }
+    }.frame(width: 940, height: 658).ignoresSafeArea().environment(
+      \.deskTheme, journal ? journalAccent : theme
+    )
+    .foregroundStyle(journal ? Paper.ink : Color.primary)
+    .tint(
+      journal
+        ? (journalAccent == .pine ? Paper.green : journalAccent.accent(scheme))
+        : theme.accent(scheme)
+    )
+    .environment(\.journalStyle, journal)
+    .onReceive(NotificationCenter.default.publisher(for: .deskGeneral)) { _ in tab = 6 }
+    .onReceive(NotificationCenter.default.publisher(for: .deskHistory)) { _ in
+      tab = 5
+      historyDate = Date()
+      filter = .all
+    }
+    .transaction { if !animate { $0.disablesAnimations = true } }
+    .onChange(of: appearance, initial: true) { _, _ in updateAppearance() }
+    .onAppear { p.live = tab == 0 || tab == 2 }
+    .onChange(of: tab) { _, next in p.live = next == 0 || next == 2 }
+    .onDisappear { p.live = false }
   }
   var graph: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -372,8 +404,8 @@ struct SettingsView: View {
     return f
   }()
   @ViewBuilder var general: some View {
-    StylePicker(journal: $journal)
-    DeskCard("外观") {
+    StylePicker(machine: p.machine, journal: $journal)
+    DeskCard(journal ? "" : "外观") {
       Toggle(isOn: $animate) { GeneralLabel(icon: "sparkles", title: "图标动画") }
       HStack {
         GeneralLabel(icon: "circle.lefthalf.filled", title: "明暗模式")
@@ -382,35 +414,37 @@ struct SettingsView: View {
           $0 == "自动" ? "跟随系统" : $0
         }.frame(width: 378)
       }
-      HStack(spacing: 12) {
+      HStack(spacing: journal ? 4 : 12) {
         GeneralLabel(icon: "paintpalette", title: "主题色")
         Spacer()
         ForEach(DeskTheme.allCases, id: \.self) { choice in
           Button {
-            withAnimation(motion) { theme = choice }
+            withAnimation(motion) { if journal { journalAccent = choice } else { theme = choice } }
           } label: {
             VStack(spacing: 6) {
               Circle().fill(
                 LinearGradient(
                   colors: choice.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
               )
-              .frame(width: 28, height: 28)
+              .frame(width: journal ? 23 : 28, height: journal ? 23 : 28)
               .overlay {
-                if choice == theme {
+                if choice == (journal ? journalAccent : theme) {
                   Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
                 }
               }
-              Text(choice.rawValue).font(.caption).foregroundStyle(
-                choice == theme ? choice.accent(scheme) : Color.secondary)
+              if !journal {
+                Text(choice.rawValue).font(.caption).foregroundStyle(
+                  choice == theme ? choice.accent(scheme) : Color.secondary)
+              }
             }.frame(width: 44).contentShape(Rectangle())
           }.buttonStyle(DeskPress()).accessibilityLabel(choice.rawValue)
-            .accessibilityValue(choice == theme ? "已选" : "未选")
+            .accessibilityValue(choice == (journal ? journalAccent : theme) ? "已选" : "未选")
         }
-      }.padding(.vertical, 5)
+      }.padding(.vertical, journal ? 0 : 5)
     }
     #if DESK_LINK
-      DeskCard("iPhone 联动", tone: Paper.sky) {
+      DeskCard("iPhone 联动", tone: Paper.color(0xECF6FF, 0x203D55)) {
         PhoneToggle()
       }
     #endif

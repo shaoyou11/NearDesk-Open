@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-version=$(cat VERSION)
+version=${NEARDESK_MAC_VERSION:-$(cat VERSION)}
 a="NearDesk.app/Contents"
 mkdir -p "$a/MacOS"
 cat > "$a/Info.plist" <<PLIST

@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.1"
-    CURRENT_PROJECT_VERSION: 29
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: 30
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -53,7 +53,7 @@ targets:
       base:
         PRODUCT_NAME: NearDesk
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: 1.7.9
+        MARKETING_VERSION: 1.8.0
         INFOPLIST_FILE: MacInfo.plist
         PRODUCT_BUNDLE_IDENTIFIER: local.example.NearDesk
         INFOPLIST_KEY_LSUIElement: YES
