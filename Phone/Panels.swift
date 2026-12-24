@@ -725,13 +725,13 @@ private struct DeviceJournal<Wake: View>: View {
       if let h = d.hardware {
         link(.screen, "display", purple, h.screen.isEmpty ? "显示器" : h.screen, brightness)
       }
+      link(.chipRow, "cpu", ice, "ESP32-C3", "设备详情")
       if let v = d.vitals {
         PeripheralRows(desk: d, v: v, classic: false).padding(.vertical, 5)
         Divider().padding(.leading, 48)
       } else {
         row("computermouse", orange, "外设电量", "暂无快照")
       }
-      link(.chipRow, "cpu", ice, "ESP32-C3", "设备详情")
       if let h = d.hardware {
         Button {
           withAnimation(quiet ? nil : .snappy(duration: 0.28)) { showOther.toggle() }
@@ -931,18 +931,18 @@ extension Connected {
       }.slab()
       SignalPlot(d: d, expanded: true)
       SignalBreakdown(d: d, journal: false)
-      if let v = d.vitals {
-        VStack(alignment: .leading, spacing: 10) {
-          Text("外设电量").font(.headline)
-          PeripheralRows(desk: d, v: v, classic: true)
-        }.slab()
-      }
       if let h {
         VStack(spacing: 6) {
           line("macmini", d.name, "NearDesk " + h.version)
           line("power", "登录时启动", d.rules?.startup == true ? "已开启" : "已关闭")
         }.slab()
         panelControls(h)
+      }
+      if let v = d.vitals {
+        VStack(alignment: .leading, spacing: 10) {
+          Text("外设电量").font(.headline)
+          PeripheralRows(desk: d, v: v, classic: true)
+        }.slab()
       }
     }
   }
