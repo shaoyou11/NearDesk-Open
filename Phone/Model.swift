@@ -86,20 +86,74 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   private var nearby = [UUID: (desk: Desk, key: Data)]()
   private var lanDates = [UUID: Date]()
   private var officeDates = [UUID: Date]()
-  private var directLatency = [UUID: Int]()
+  enum Channel: String, CaseIterable {
+    case lan = "局域网直连", office = "办公入口", cloud = "iCloud"
+  }
+  enum Check: Equatable {
+    case testing, unconfigured, timeout, success(Int)
+  }
+  struct Diagnostics {
+    let query: SnapshotQuery
+    let started = DispatchTime.now().uptimeNanoseconds
+    var results: [Channel: Check] = [.lan: .testing, .office: .testing, .cloud: .testing]
+    var running: Bool { results.values.contains(.testing) }
+    var elapsed: Int { Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000) }
+  }
+  @Published private(set) var checks = [UUID: Diagnostics]()
+
+  // Read-only probes never enter the command queue or select the normal data route.
+  func checkChannels(_ id: UUID) {
+    guard let d = desk, d.id == id, d.readOnly == false, pending == nil, !authenticating,
+      checks[id]?.running != true, (checks[id]?.elapsed ?? 15000) >= 15000 else { return }
+    let query = SnapshotQuery(target: id)
+    checks[id] = Diagnostics(query: query)
+    let slot = DeskChannel.slot(id)
+    if let key: Data = Sync.read(slot), key.count == 32 {
+      let channel = DeskChannel(secret: key)
+      for route in [Channel.lan, .office] {
+        let remote = route == .office
+        let host = remote ? channel.officeHost(id) : nil
+        if remote && host == nil { checks[id]?.results[route] = .unconfigured; continue }
+        let probe = SnapshotQuery(target: id)
+        channel.fetch(.init(query: probe, command: nil), office: host, officeOnly: remote) {
+          [weak self] snapshot, viaOffice, ms in
+          guard let self, self.checks[id]?.query == query, self.checks[id]?.results[route] == .testing,
+            let active: Data = Sync.read(slot), active == key, viaOffice == remote,
+            probe.answered(by: snapshot) else { return }
+          self.checks[id]?.results[route] = .success(ms)
+          if remote { self.officeDates[id] = snapshot.stamp } else { self.lanDates[id] = snapshot.stamp }
+        }
+      }
+    } else {
+      checks[id]?.results[.lan] = .unconfigured
+      checks[id]?.results[.office] = .unconfigured
+    }
+    cloudPoll = Date()
+    Sync.put(query, SnapshotQuery.key(id))
+    Sync.cloud.synchronize()
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(7))
+      guard self?.checks[id]?.query == query else { return }
+      for route in [Channel.lan, .office] where self?.checks[id]?.results[route] == .testing {
+        self?.checks[id]?.results[route] = .timeout
+      }
+      try? await Task.sleep(for: .seconds(23))
+      guard self?.checks[id]?.query == query, self?.checks[id]?.results[.cloud] == .testing else { return }
+      self?.read()
+      if self?.checks[id]?.results[.cloud] == .testing { self?.checks[id]?.results[.cloud] = .timeout }
+    }
+  }
+  private var lastDirectOffice = [UUID: Bool]()
   func hasOffice(_ id: UUID) -> Bool {
     guard let key: Data = Sync.read(DeskChannel.slot(id)), key.count == 32 else { return false }
     return DeskChannel(secret: key).officeHost(id) != nil
-  }
-  func latency(_ d: Desk) -> Int? {
-    nearby[d.id]?.desk.stamp == d.stamp ? directLatency[d.id] : nil
   }
   private var cloudDates = [UUID: Date]()
   private var lastCloudRead = Date.distantPast
 
   func transport(for d: Desk) -> String {
     let viaLAN = nearby[d.id]?.desk.stamp == d.stamp
-    let name = viaLAN ? (officeDates[d.id] == d.stamp ? "办公入口" : "局域网直连") : "iCloud"
+    let name = viaLAN ? (lastDirectOffice[d.id] == true ? "办公入口" : "局域网直连") : "iCloud"
     return d.recent ? name : "待同步 · 上次" + name
   }
   func channelDates(for id: UUID) -> (local: Date?, office: Date?, cloud: Date?) {
@@ -112,6 +166,10 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   func requestSnapshot(for id: UUID) -> SnapshotQuery? {
     guard let current = desk, current.id == id, current.readOnly == false else { return nil }
     let now = Date()
+    if let check = checks[id], check.results[.cloud] == .testing, check.query.valid(for: id, at: now) {
+      direct(check.query)
+      return check.query
+    }
     if let lastQuery, lastQuery.valid(for: id, at: now),
        now.timeIntervalSince(lastQuery.date) < 15, !lastQuery.answered(by: current) {
       direct(lastQuery)
@@ -136,11 +194,11 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     guard let key: Data = Sync.read(slot), key.count == 32 else { return false }
     let channel = DeskChannel(secret: key)
     channel.fetch(.init(query: query, command: command), office: channel.officeHost(query.target)) {
-      [weak self] d, office, ms in
+      [weak self] d, office, _ in
       guard let self, let active: Data = Sync.read(slot), active == key,
             d.stamp > (self.nearby[d.id]?.desk.stamp ?? .distantPast) else { return }
       if office { self.officeDates[d.id] = d.stamp } else { self.lanDates[d.id] = d.stamp }
-      self.directLatency[d.id] = ms
+      self.lastDirectOffice[d.id] = office
       self.nearby[d.id] = (d, key)
       self.read()
     }
@@ -169,6 +227,11 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     let fresh = Sync.cloud.dictionaryRepresentation.keys.filter { $0.hasPrefix("desk.") }.compactMap
     { key -> Desk? in
       guard let d: Desk = Sync.read(key), key == "desk." + d.id.uuidString else { return nil }
+      // Match the raw iCloud snapshot before merging a newer local snapshot.
+      if let check = checks[d.id], check.results[.cloud] == .testing, check.elapsed <= 30000,
+        check.query.answered(by: d) {
+        checks[d.id]?.results[.cloud] = .success(check.elapsed)
+      }
       cloudDates[d.id] = d.stamp
       if let local = nearby[d.id] {
         if let current: Data = Sync.read(DeskChannel.slot(d.id)), current == local.key {

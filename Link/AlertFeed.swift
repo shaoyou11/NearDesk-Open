@@ -113,7 +113,7 @@ struct DeskChannel {
     }
   }
 
-  func fetch(_ packet: Packet, office: String? = nil, reply: @escaping (Desk, Bool, Int) -> Void) {
+  func fetch(_ packet: Packet, office: String? = nil, officeOnly: Bool = false, reply: @escaping (Desk, Bool, Int) -> Void) {
     var finished = false
     let start = DispatchTime.now()
     func attempt(_ endpoint: NWEndpoint, remote: Bool) {
@@ -145,6 +145,11 @@ struct DeskChannel {
       send(outbound, over: c, context: "request")
       DispatchQueue.main.asyncAfter(deadline: .now() + (remote ? 3.0 : office == nil ? 7.0 : 1.25)) { advance() }
     }
-    attempt(.service(name: name, type: Self.type, domain: "local.", interface: nil), remote: false)
+    if officeOnly {
+      guard let office, Self.isPrivate(office), let port = NWEndpoint.Port(rawValue: Self.port) else { return }
+      attempt(.hostPort(host: NWEndpoint.Host(office), port: port), remote: true)
+    } else {
+      attempt(.service(name: name, type: Self.type, domain: "local.", interface: nil), remote: false)
+    }
   }
 }

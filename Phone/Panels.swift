@@ -110,29 +110,33 @@ extension Connected {
   }
   private var syncTransport: some View {
     let dates = m.channelDates(for: d.id)
+    let check = m.checks[d.id]
+    let running = check?.running == true
     return DisclosureGroup {
       VStack(spacing: 10) {
         VStack(spacing: 0) {
-          syncDate("局域网直连", "wifi", Journal.mint, dates.local)
+          syncDate(.lan, "wifi", Journal.mint, dates.local)
           Divider().padding(.leading, 46)
-          syncDate("办公入口", "network", Journal.orange, dates.office,
-                   empty: m.hasOffice(d.id) ? "待连接" : "待配置")
+          syncDate(.office, "network", Journal.orange, dates.office,
+                   empty: m.hasOffice(d.id) ? "未检测" : "待配置")
           Divider().padding(.leading, 46)
-          syncDate("iCloud", "icloud", Journal.sky, dates.cloud)
+          syncDate(.cloud, "icloud", Journal.sky, dates.cloud)
         }.padding(.horizontal, 12)
           .background(classic ? Color(uiColor: .tertiarySystemGroupedBackground) : Journal.ink.opacity(0.035),
                       in: RoundedRectangle(cornerRadius: 18))
         HStack {
           Text("自动切换")
           Spacer()
-          if let ms = m.latency(d) { Text("上次响应 \(ms) ms").monospacedDigit() }
+          if let check {
+            Text("检测于 " + china(check.query.date)).monospacedDigit()
+          }
         }.font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8)
-        Button { m.send(.check, to: d.id) } label: {
-          Label(checkingConnection ? "正在检查…" : "检查双向连接", systemImage: "arrow.left.arrow.right")
+        Button { m.checkChannels(d.id) } label: {
+          Label(running ? "正在检测…" : "检测三个通道", systemImage: "arrow.left.arrow.right")
             .labelStyle(.titleAndIcon).frame(maxWidth: .infinity, minHeight: 44)
             .background((classic ? tint.opacity(0.1) : Journal.mint), in: Capsule())
         }.buttonStyle(Press()).foregroundStyle(classic ? tint : Journal.ink)
-          .disabled(m.authenticating || d.readOnly != false || m.pending != nil)
+          .disabled(running || (check?.elapsed ?? 15000) < 15000 || m.authenticating || d.readOnly != false || m.pending != nil)
       }.padding(.vertical, 10)
     } label: {
       HStack {
@@ -143,24 +147,39 @@ extension Connected {
       }.frame(minHeight: classic ? 52 : 60)
     }.tint(classic ? tint : SettingHue.deep).modifier(SyncRowStyle(classic: classic))
   }
-  private func syncDate(_ name: String, _ icon: String, _ color: Color, _ stamp: Date?,
-                        empty: String = "暂无记录") -> some View {
-    let selected = m.transport(for: d) == name
+  private func syncDate(_ route: Monitor.Channel, _ icon: String, _ color: Color, _ stamp: Date?,
+                        empty: String = "未检测") -> some View {
+    let selected = m.transport(for: d) == route.rawValue
+    let check = m.checks[d.id]
+    let result = (check?.elapsed ?? 0) < 120000 ? check?.results[route] : nil
+    let status: String
+    let delay: String
+    switch result {
+    case .testing: (status, delay) = ("检测中", "…")
+    case .timeout: (status, delay) = (route == .cloud ? "回执超时" : "连接超时", "—")
+    case .unconfigured: (status, delay) = ("待配置", "—")
+    case .success(let ms):
+      (status, delay) = (selected ? "使用中" : "可用备用",
+        ms >= 1000 ? String(format: "%.2f 秒", Double(ms) / 1000) : "\(ms) ms")
+    case nil: (status, delay) = (selected ? "使用中" : empty, "—")
+    }
     return HStack(spacing: 10) {
       Image(systemName: icon).font(.system(size: 15, weight: .medium))
         .foregroundStyle(classic ? tint : Journal.ink)
         .frame(width: 32, height: 32)
         .background(classic ? tint.opacity(0.10) : color, in: RoundedRectangle(cornerRadius: 11))
-      Text(name).font(.subheadline.weight(.medium))
-      if selected { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(classic ? tint : sea) }
+      VStack(alignment: .leading, spacing: 3) {
+        Text(route.rawValue).font(.subheadline.weight(.medium))
+        Text(stamp.map { china($0, "MM-dd HH:mm:ss") } ?? "暂无快照")
+          .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+      }
       Spacer(minLength: 2)
-      Text(stamp.map { china($0, "MM-dd HH:mm:ss") } ?? empty)
-        .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-    }.frame(minHeight: 50)
-  }
-  private var checkingConnection: Bool {
-    if case .check? = m.pending?.kind { return true }
-    return false
+      VStack(alignment: .trailing, spacing: 3) {
+        Text(status).font(.footnote.weight(.medium))
+          .foregroundStyle(result == .timeout ? Color.orange : selected ? (classic ? tint : sea) : Color.secondary)
+        Text(delay).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+      }
+    }.frame(minHeight: 60)
   }
   func settingDetail(_ route: SettingsRoute) -> some View {
     VStack(spacing: 16) {
