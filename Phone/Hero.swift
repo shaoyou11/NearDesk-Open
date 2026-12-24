@@ -142,7 +142,7 @@ struct EventRow: View {
   let last: Bool
   var compact = false
   var dense = false
-  static let denseHeight: CGFloat = 49
+  static let denseHeight: CGFloat = 44
   private var symbol: (String, Color) {
     switch event.title {
     case "已离开", "离开工位": return ("figure.walk.departure", Journal.orange)
@@ -390,6 +390,7 @@ struct TodayCard: View {
 }
 
 struct ClassicEventRow: View {
+  static let compactHeight: CGFloat = 38
   let event: Moment
   let last: Bool
   var compact = false
@@ -405,7 +406,7 @@ struct ClassicEventRow: View {
           hue
         ).frame(width: 28, height: 28).background(
           Color(uiColor: .secondarySystemGroupedBackground), in: Circle()
-        ).padding(.vertical, compact ? 5 : 8)
+        ).frame(minHeight: compact ? Self.compactHeight : 44)
       }
       Text(event.title).font(.subheadline.weight(.medium))
       Spacer()

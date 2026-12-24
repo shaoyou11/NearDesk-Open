@@ -86,9 +86,12 @@ struct Connected: View {
   @State private var selectedEvent: Moment?
   @State private var homeHeight: CGFloat = 0
   @State private var historyTop: CGFloat = 0
-  // 62 pt dock, 8 pt bottom inset and 10 pt clearance.
+  // Reserve the dock, its inset and a small gap above the last row.
+  private let dockInset: CGFloat = 2
+  private var homeClearance: CGFloat { 62 + dockInset + 6 }
   private var fitsFive: Bool {
-    textSize <= .large && historyTop > 0 && homeHeight - historyTop >= 80 + 5 * EventRow.denseHeight
+    let needed = classic ? 16 + 5 * ClassicEventRow.compactHeight : 5 * EventRow.denseHeight
+    return textSize <= .large && historyTop > 0 && homeHeight - historyTop >= homeClearance + needed
   }
   @AppStorage("iconMotion") var iconMotion = true
   @State var securityEditor: SecurityPlan?
@@ -190,7 +193,7 @@ struct Connected: View {
     }
     .overlay(alignment: .bottom) {
       DeskDock(tab: $tab, folded: $folded, classicTint: classic ? tint : nil)
-        .padding(.horizontal, 22).padding(.bottom, 8)
+        .padding(.horizontal, 22).padding(.bottom, dockInset)
     }
     .overlay(alignment: .bottom) {
       let hint = unlockHint != nil && tab == 0 && d.secure && operation == nil
@@ -236,7 +239,7 @@ struct Connected: View {
             Text(title).font(.system(size: 28, weight: .bold))
             Spacer()
             if index == 0 && m.devices.count > 1 {
-              Menu("切换设备") {
+              Menu {
                 ForEach(m.devices) { item in
                   Button(item.name) {
                     m.selected = item.id
@@ -244,14 +247,12 @@ struct Connected: View {
                     WidgetCenter.shared.reloadAllTimelines()
                   }
                 }
-              }
+              } label: {
+                Image(systemName: "chevron.up.chevron.down").frame(width: 32, height: 44)
+              }.accessibilityLabel("切换设备")
             }
             refreshControl
           }.frame(minHeight: 44)
-          if !d.recent {
-            Label("上次更新 " + china(d.stamp, "MM-dd HH:mm") + (d.restingSync == true ? " · 离座低频同步" : " · 等待同步"), systemImage: "icloud.slash")
-              .font(.footnote).foregroundStyle(.orange)
-          }
           content()
             .foregroundStyle(classic ? Color.primary : Journal.ink)
             .opacity(quiet || tab == index ? 1 : 0)
@@ -259,7 +260,7 @@ struct Connected: View {
             .animation(quiet ? nil : .spring(duration: 0.36, bounce: 0.12), value: tab == index)
         }.padding(.horizontal, 18).padding(.top, 10)
           .coordinateSpace(name: "deskContent")
-          .padding(.bottom, index == 0 ? 80 : 98)
+          .padding(.bottom, index == 0 ? homeClearance : 98)
           .offset(y: index == 0 ? -pullDistance : 0)
       }.onGeometryChange(for: CGFloat.self) { g in
         g.size.height
@@ -888,13 +889,25 @@ extension Connected {
     refreshed += 1
     query = m.requestSnapshot(for: d.id)
   }
+  private var syncLabel: String {
+    if feedback != .idle { return feedback.label }
+    if d.recent { return "" }
+    return d.restingSync == true && d.stamp.timeIntervalSinceNow > -1950 ? "离座低频同步" : "等待同步"
+  }
   private var refreshControl: some View {
     Button {
       beginRefresh()
     } label: {
       HStack(spacing: 6) {
-        if feedback != .idle {
-          Text(feedback.label).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+        if !syncLabel.isEmpty {
+          ViewThatFits(in: .horizontal) {
+            if !d.recent && feedback == .idle {
+              Text(china(d.stamp, SecurityPlan.key(d.stamp) == SecurityPlan.key(Date()) ? "HH:mm" : "MM-dd HH:mm") + " · " + syncLabel)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            Text(syncLabel).lineLimit(1).minimumScaleFactor(0.8)
+          }.font(.caption.monospacedDigit())
+            .foregroundStyle(feedback == .stale || !d.recent ? Color.orange : .secondary)
         }
         Group {
           if feedback == .syncing && !quiet && iconMotion {
@@ -914,7 +927,7 @@ extension Connected {
       }
     }
     .allowsHitTesting(requestStamp == nil)
-    .accessibilityLabel("同步快照").accessibilityValue(feedback.label)
+    .accessibilityLabel("同步快照").accessibilityValue(syncLabel + "，上次更新 " + china(d.stamp, "MM-dd HH:mm"))
     .sensoryFeedback(.impact(weight: .light), trigger: pulse) { _, _ in haptics }
   }
   private func awaitSnapshot() async {
@@ -1351,7 +1364,10 @@ extension Connected {
           }
         }.font(.subheadline)
       }.padding(.horizontal, 3)
-      classicRows(DeskDay.summary(d.events), compact: true)
+      classicRows(DeskDay.summary(d.events, limit: fitsFive ? 5 : 4), compact: true)
+        .onGeometryChange(for: CGFloat.self) { g in
+          g.frame(in: .named("deskContent")).minY
+        } action: { historyTop = $0 }
     }
   }
 
