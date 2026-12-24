@@ -444,15 +444,7 @@ struct ClassicTodayCard: View {
   }
 }
 
-private extension DeskDay {
-  var arrival: Date? { spans.first(where: { $0.seated })?.start }
-  var departures: Int {
-    guard let arrival else { return 0 }
-    return spans.filter { !$0.seated && $0.start >= arrival }.count
-  }
-}
-
-private struct DayDetails: View {
+struct DayDetails: View {
   let day: DeskDay
   let journal: Bool
   private var base: Color { Color(uiColor: journal ? .systemBackground : .systemGroupedBackground) }
@@ -497,7 +489,7 @@ private struct DayDetails: View {
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.monospacedDigit().padding(.vertical, compact ? 12 : 14)
   }
-  private var all: some View {
+  var all: some View {
     let groups = Dictionary(grouping: day.spans.reversed()) { (span: DeskDay.Span) in
       let hour = Int(china(span.start, "HH")) ?? 0
       return hour < 12 ? 0 : hour < 18 ? 1 : 2

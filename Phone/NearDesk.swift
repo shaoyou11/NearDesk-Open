@@ -254,6 +254,10 @@ struct Connected: View {
                 Image(systemName: "chevron.up.chevron.down").frame(width: 32, height: 44)
               }.accessibilityLabel("切换设备")
             }
+            if index == 2 {
+              ReportEntry(desk: d, selection: $historyDay, filter: $filter,
+                          classic: classic, tint: tint, haptics: haptics)
+            }
             refreshControl
           }.frame(minHeight: 44)
           content()
@@ -474,8 +478,7 @@ private enum JournalDates {
   static let blue = Color(red: 0.10, green: 0.35, blue: 0.70)
   static func day(_ date: Date) -> Date { calendar.startOfDay(for: date) }
   static func week(_ date: Date) -> [Date] {
-    let offset = (calendar.component(.weekday, from: date) + 5) % 7
-    return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0 - offset, to: date) }
+    ReportPeriod.week(date)
   }
 }
 

@@ -9,7 +9,7 @@
 | 组件 | 当前版本 | 入口 |
 | --- | --- | --- |
 | Mac 菜单栏应用 | 1.8.5 · macOS 15 起 | [联动版工程](project.yml) · [Mac 源码](Mac/) |
-| iPhone 工位助手 | 1.3（40） · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
+| iPhone 工位助手 | 1.3（41） · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
 | ESP32-C3 | 1.5.5 · 4 MB · 原生 USB | [固件 ZIP](firmware/1.5.5/NearDesk-C3-1.5.5.zip) · [SHA-256](firmware/1.5.5/SHA256SUMS) · [固件源码](src/main.cpp) |
 
 > 三个组件独立版本管理。现有 C3 工作正常时，更新 Mac 或 iPhone 端无需重刷。上表中的应用版本对应当前源码。
@@ -70,6 +70,12 @@ Mac 联动版在「通用 → iPhone 联动」显示办公入口状态和最近�
 | 今日工位 | 全部时段 | 蓝牙信号 |
 | :---: | :---: | :---: |
 | ![最近三个时段](docs/images/desk-day.png) | ![按开始时间分组](docs/images/desk-segments.png) | ![阈值与采样分布](docs/images/signal-detail.png) |
+
+| 工位日报 | 工位周报 | 分享预览 | 经典卡片 |
+| :---: | :---: | :---: | :---: |
+| ![日报](docs/images/report-day.png) | ![周报](docs/images/report-week.png) | ![分享预览](docs/images/report-share.png) | ![经典卡片周报](docs/images/report-classic.png) |
+
+在「动态 → 工位报告」查看当天或历史日报、周报。左右滑动概览卡切换日期或周次，点按周报柱形查看对应日报。可分享报告图片或保存到相册。
 
 *界面使用示例数据。查看[解锁计划预览](docs/images/plan.png)或打开 iPhone「设置 → 关于 NearDesk」阅读操作说明。*
 

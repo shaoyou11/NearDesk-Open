@@ -17,3 +17,5 @@ xcrun swiftc Mac/WorkHours.swift Mac/ScreenNotice.swift Tests/ScreenNoticeTest.s
 private/notice-test
 xcrun swiftc Link/Desk.swift Tests/PhoneLink.swift -o private/PhoneLinkTest
 private/PhoneLinkTest
+xcrun swiftc Link/Desk.swift Phone/ReportData.swift Tests/ReportTest.swift -o private/ReportTest
+private/ReportTest

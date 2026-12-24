@@ -7,7 +7,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: 40
+    CURRENT_PROJECT_VERSION: 41
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -22,6 +22,7 @@ targets:
       path: Phone/Info.plist
       properties:
         CFBundleDisplayName: NearDesk
+        NSPhotoLibraryAddUsageDescription: 将你选择的工位报告图片保存到相册。
         NSLocalNetworkUsageDescription: 在同一网络内加密同步 Mac 状态和操作回执。
         NSBonjourServices: ["_neardesk._tcp"]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
