@@ -150,6 +150,7 @@ struct Desk: Codable, Identifiable {
   var receipt: UUID?
   var delay: Int?, idle: Int?
   var lossSeconds: Int?, sleepAfterLock: Bool?
+  var smartReturn: Bool?
   var pushWake: Bool?, pushSleep: Bool?
   var rejection: String?
   var readOnly: Bool?
@@ -177,6 +178,7 @@ struct Request: Codable {
     case grace(Int)
     case lossSeconds(Int)
     case sleepAfterLock(Bool)
+    case smartReturn(Bool)
     case bark(Bool)
   }
   var id = UUID(), date = Date()
@@ -219,6 +221,7 @@ struct Request: Codable {
     case .grace(let v): return d.grace == v
     case .lossSeconds(let v): return d.lossSeconds == v
     case .sleepAfterLock(let on): return d.sleepAfterLock == on
+    case .smartReturn(let on): return d.smartReturn == on
     case .delay(let v): return d.delay == v
     case .idle(let v): return d.idle == v
     case .bark(let v): return d.bark == v

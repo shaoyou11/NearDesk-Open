@@ -13,6 +13,11 @@ struct Detector {
   // Screen-only samples never contribute to the seated or unlock counters.
   var displayHits = [Double]()
   var earlyRequest: Double?
+  var boostUntil = 0.0
+  mutating func stopBoost() {
+    if boostUntil > 0 { near.removeAll() }
+    boostUntil = 0
+  }
   var status = "等待 C3"
 
   func canSleepAfterLock(_ o: Options, elapsed: Double, idle: Double) -> Bool {
@@ -47,7 +52,9 @@ struct Detector {
       displayHits.allSatisfy({ now - $0 > 15 }) {
       earlyRequest = nil
     }
-    let seated = away && o.wake && !o.quick
+    let boosting = o.smart && away && o.wake && now < boostUntil
+    if !boosting { stopBoost() }
+    let seated = away && o.wake && (!o.quick || boosting)
     let needed = seated ? max(3, o.hits) : o.hits
     if seated {
       displayHits.removeAll { now - $0 > 6 }
@@ -68,7 +75,10 @@ struct Detector {
       near = near.filter { now - $0 < 15 }
       if fresh && newHit && r >= o.near && r < 0 { near.append(now) }
     }
-    if !home && near.count >= needed {
+    // Additional reports can start a fresh streak earlier, but cannot shorten its observation span.
+    let sustained = !boosting || (newHit && now - (near.first ?? now) >= Double(needed - 1))
+    if !home && near.count >= needed && sustained {
+      boostUntil = 0
       home = true
       lastGood = now
       weakSince = nil

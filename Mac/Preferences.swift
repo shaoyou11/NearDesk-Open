@@ -17,6 +17,8 @@ struct Options: Codable, Equatable {
   var displayLevel: Int { wakeRSSI ?? max(near, -65) }
   var displayCount: Int { min(3, max(1, wakeCount ?? 2)) }
   var earlyWake: Bool?
+  var smartReturn: Bool?
+  var smart: Bool { smartReturn ?? false }
   var quick: Bool { earlyWake ?? false }
 }
 struct SignalPoint: Identifiable {
@@ -54,6 +56,9 @@ final class Preferences: ObservableObject {
   var changed: ((Options) -> Void)?, pair: (() -> Void)?, test: (() -> Void)?
   @Published var telemetry = [Int]()
   @Published var firmware = ""
+  var supportsBurst: Bool {
+    !firmware.isEmpty && firmware.compare("1.5.6", options: .numeric) != .orderedAscending
+  }
   var latestSample = [Int]()
   var counter = -1
   func log(_ text: String) {

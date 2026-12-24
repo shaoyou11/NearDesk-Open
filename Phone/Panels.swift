@@ -35,6 +35,29 @@ extension Connected {
       }.labelsHidden().pickerStyle(.menu).disabled(blocked).font(.subheadline)
     }
   }
+  @ViewBuilder private func returnMode(_ rules: Rules) -> some View {
+    if let smart = mac.smartReturn {
+      let row = HStack {
+        Label("回座解锁", systemImage: "bolt.shield")
+        Spacer()
+        Picker("回座解锁", selection: Binding(
+          get: { smart }, set: { m.send(.smartReturn($0), to: d.id) }
+        )) {
+          Text("标准").tag(false)
+          Text("智能加速").tag(true)
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 158)
+      }.disabled(blocked || !rules.wake)
+      if classic { row.font(.subheadline) } else { row.settingRow(.lilac) }
+      if smart {
+        Text(!mac.firmware.isEmpty && mac.firmware.compare("1.5.6", options: .numeric) != .orderedAscending
+          ? "亮屏后短时提高采样频率，仍需连续达标。"
+          : "需连接固件 1.5.6 或以上的 C3 才可提高采样频率。")
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+    } else {
+      Text("更新至 Mac 1.8.6 并同步后可选择回座解锁模式。").font(.footnote).foregroundStyle(.secondary)
+    }
+  }
   @ViewBuilder private func departureControls(_ rules: Rules, delay: Int) -> some View {
     if let seconds = mac.lossSeconds, let sleep = mac.sleepAfterLock {
       let timing = HStack {
@@ -298,6 +321,7 @@ extension Connected {
                     .sun, "JournalChair").padding(.bottom, 22)
       control("靠近自动亮屏", "sun.max", r.wake, Request.Kind.wake).settingRow(.green)
       control("提前亮屏", "bolt.fill", r.quick, Request.Kind.quick).disabled(!r.wake).settingRow(.sun)
+      returnMode(r)
       if !r.quick {
         Text("标准亮屏条件").font(.headline).padding(.top, 28).padding(.bottom, 8)
         Button { editing = true } label: {
@@ -1036,6 +1060,7 @@ extension Connected {
         VStack(alignment: .leading, spacing: 12) {
           control("靠近自动亮屏", "sun.max", r.wake, Request.Kind.wake)
           control("提前亮屏", "bolt.fill", r.quick, Request.Kind.quick).disabled(!r.wake)
+          returnMode(r)
           if !r.quick {
             Button {
               editing = true

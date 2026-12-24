@@ -4,13 +4,13 @@
 
 把 ESP32-C3 插在 Mac 的 USB 口，带着 iPhone 离开时自动锁屏，回来时点亮显示器。平时只需要 Mac 菜单栏应用和一块 C3。想在外面查看工位状态、远程锁屏或修改设置时，再装 iPhone 端。
 
-[快速开始](#快速开始)　·　[下载 C3 固件](firmware/1.5.5/NearDesk-C3-1.5.5.zip)　·　[刷写指南](firmware/README.md)　·　[iPhone 联动](iOS预览.md)　·　[使用说明](使用说明.md)
+[快速开始](#快速开始)　·　[下载 C3 固件](firmware/1.5.6/NearDesk-C3-1.5.6.zip)　·　[刷写指南](firmware/README.md)　·　[iPhone 联动](iOS预览.md)　·　[使用说明](使用说明.md)
 
 | 组件 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Mac 菜单栏应用 | 1.8.5 · macOS 15 起 | [联动版工程](project.yml) · [Mac 源码](Mac/) |
-| iPhone 工位助手 | 1.3（41） · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
-| ESP32-C3 | 1.5.5 · 4 MB · 原生 USB | [固件 ZIP](firmware/1.5.5/NearDesk-C3-1.5.5.zip) · [SHA-256](firmware/1.5.5/SHA256SUMS) · [固件源码](src/main.cpp) |
+| Mac 菜单栏应用 | 1.8.6 · macOS 15 起 | [联动版工程](project.yml) · [Mac 源码](Mac/) |
+| iPhone 工位助手 | 1.3（42） · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
+| ESP32-C3 | 1.5.6 · 4 MB · 原生 USB | [固件 ZIP](firmware/1.5.6/NearDesk-C3-1.5.6.zip) · [SHA-256](firmware/1.5.6/SHA256SUMS) · [固件源码](src/main.cpp) |
 
 > 三个组件独立版本管理。现有 C3 工作正常时，更新 Mac 或 iPhone 端无需重刷。上表中的应用版本对应当前源码。
 
@@ -110,3 +110,7 @@ open NearDesk.xcodeproj
 - [联动模型](Link/Desk.swift) · [Mac 指令处理](Link/MacRelay.swift) · [工作时间规则](Mac/WorkHours.swift) · [回归测试](Tests/)
 
 </details>
+
+### 回座解锁模式
+
+Mac 1.8.6 和 iPhone 1.3（42）的「回到工位」提供标准与智能加速，默认标准。智能加速需 C3 固件 1.5.6 或更新版本才能提高采样频率。自动锁定后靠近亮屏，最多 12 秒额外上报新读数，仍需连续达标，手动锁定不会自动解锁。此选项不会开启自动解锁。

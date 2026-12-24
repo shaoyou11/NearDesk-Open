@@ -2,6 +2,38 @@ import Foundation
 
 @main struct Tests {
   static func main() {
+    do {
+      var mode = Options()
+      precondition(!mode.smart)
+      mode.smartReturn = true
+      var fast = Detector()
+      fast.away = true
+      fast.earlyRequest = 0
+      fast.boostUntil = 12
+      func hit(_ t: Double, _ count: Int, _ level: Int = -55, _ age: Int = 0) {
+        _ = fast.step([2, 1, level, age, 0, count], now: t, idle: 60, locked: true, options: mode)
+      }
+      hit(0, 1); hit(0.25, 2); hit(0.5, 3)
+      precondition(!fast.home)
+      hit(0.75, 4, -64)
+      precondition(fast.near.isEmpty)
+      hit(1, 5); hit(1.5, 6); hit(2, 7, -55, 1500)
+      precondition(fast.near.isEmpty)
+      hit(2.25, 8); hit(2.5, 9); hit(4.25, 9)
+      precondition(!fast.home)
+      var partial = fast
+      hit(4.5, 10)
+      precondition(fast.home && fast.boostUntil == 0)
+      fast = partial
+      mode.smartReturn = false
+      hit(4.5, 10)
+      precondition(!fast.home && fast.near.count == 1)
+      partial.boostUntil = 4.4
+      fast = partial
+      mode.smartReturn = true
+      hit(4.5, 10)
+      precondition(!fast.home && fast.near.count == 1)
+    }
     var d = Detector()
     func feed(_ t: Int, _ age: Int = 0, _ idle: Int = 60, _ locked: Bool = false, _ radio: Int = 0)
       -> Action

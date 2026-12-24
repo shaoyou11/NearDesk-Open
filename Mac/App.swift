@@ -248,6 +248,8 @@ func brighten() -> Bool {
       var departureOnly = old
       departureOnly.lossConfirmation = o.lossConfirmation
       departureOnly.sleepAfterLock = o.sleepAfterLock
+      departureOnly.smartReturn = o.smartReturn
+      if old.smart != o.smart { self.detector.stopBoost() }
       if departureOnly == o { return }
       var displayOnly = old
       displayOnly.wakeRSSI = o.wakeRSSI
@@ -473,15 +475,29 @@ func brighten() -> Bool {
         prefs.telemetry = stats
       }
     }
-    guard
-      let line = lines.dropLast().last(where: { $0.hasPrefix("DESK1 ") })?.trimmingCharacters(
-        in: .whitespacesAndNewlines),
-      line.hasPrefix("DESK1 ")
-    else { return }
-    let a = line.split(separator: " ").dropFirst().compactMap { Int($0) }
+    let boost = detector.boostUntil > now && detector.away && prefs.options.smart
+      && active && !prefs.testing && access.gate.armed && access.ready
+    if !boost { detector.stopBoost() }
+    let frames = lines.dropLast().filter { $0.hasPrefix("DESK1 ") || (boost && $0.hasPrefix("FAST1 ")) }
+    guard let line = frames.last else { return }
+    // A coalesced read is at most one hit. An intervening weak report breaks the streak.
+    if boost {
+      for frame in frames.dropLast() {
+        let v = frame.split(whereSeparator: { $0.isWhitespace }).dropFirst().compactMap { Int($0) }
+        guard v.count == 6, v[0] == 2, v[1] == 1, v[4] < 12000, v[5] >= detector.lastCount else {
+          detector.stopBoost()
+          access.cancel()
+          return
+        }
+        if v[3] >= 1500 || v[2] < max(prefs.options.near, -62) || v[2] >= 0 {
+          detector.near.removeAll()
+        }
+      }
+    }
+    let a = line.split(whereSeparator: { $0.isWhitespace }).dropFirst().compactMap { Int($0) }
     guard a.count == 6 else { return }
     if prefs.mode != a[0] { prefs.log(a[0] == 2 ? "C3 已连接 · iPhone 已绑定" : "C3 已连接 · 等待配对") }
-    prefs.record(a)
+    if frames.contains(where: { $0.hasPrefix("DESK1 ") }) { prefs.record(a) }
     if a[0] == 2 && now >= nextInfo {
       nextInfo = now + 5
       let msg = Array("INFO\n".utf8)
@@ -503,6 +519,13 @@ func brighten() -> Bool {
       a, now: now, idle: idleTime(), locked: locked(), options: prefs.options)
     if action == .wake && !prefs.testing {
       wakeDisplay(early: prefs.options.quick && !detector.home)
+      if prefs.options.smart && prefs.supportsBurst && detector.away && access.gate.armed && access.ready {
+        let command = Array("BURST\n".utf8)
+        if Darwin.write(fd, command, command.count) == command.count {
+          if prefs.options.quick { detector.near.removeAll() }
+          detector.boostUntil = now + 12
+        }
+      }
     }
     SignalTrace.shared.record(a, detector: detector, action: action, options: prefs.options)
     if !wasHome && detector.home { prefs.log(wasAway ? "回到工位" : "确认在座") }

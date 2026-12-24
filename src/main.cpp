@@ -10,6 +10,7 @@ static volatile bool paired=false, scanning=false, restartSoon=false;
 static volatile int power=-127;
 static volatile uint32_t seen=0, radio=0, hits=0;
 static uint32_t until=0;
+static portMUX_TYPE sampleMux=portMUX_INITIALIZER_UNLOCKED;
 static BLEAdvertising* ad;
 static bool validOwner() {
   int count=1;
@@ -38,7 +39,11 @@ static void gap(esp_gap_ble_cb_event_t evt,esp_ble_gap_cb_param_t* p){
   if(evt==ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT)scanning=false;
   if(evt==ESP_GAP_BLE_SCAN_RESULT_EVT && p->scan_rst.search_evt==ESP_GAP_SEARCH_INQ_RES_EVT){
     radio=millis();
-    if(matches(p->scan_rst.bda)){power=p->scan_rst.rssi;seen=radio;hits++;}
+    if(matches(p->scan_rst.bda)){
+      portENTER_CRITICAL(&sampleMux);
+      power=p->scan_rst.rssi;seen=radio;hits++;
+      portEXIT_CRITICAL(&sampleMux);
+    }
   }
 }
 void setup(){
@@ -79,11 +84,14 @@ void loop(){
   }
   // Paired mode exposes only read-only telemetry. Never block BLE on serial input.
   static char query[8];
+  static bool burst=false;
+  static uint32_t started=0,lastExtra=0,reported=0;
   static uint8_t length=0;
   if(paired)for(int i=0;i<16 && Serial.available();i++){
     char ch=Serial.read();
     if(ch=='\n'){
       query[length]=0;length=0;
+      if(!strcmp(query,"BURST")){started=millis();burst=true;}
       if(!strcmp(query,"INFO"))
         Serial.printf("C3INFO %s %llu %u %u %u %u %u\n",DESK_VERSION,
           (unsigned long long)esp_timer_get_time()/1000000ULL,ESP.getFreeHeap(),
@@ -93,10 +101,20 @@ void loop(){
   uint32_t now=millis();
   if(until && (int32_t)(now-until)>=0){ad->stop();until=0;}
   static uint32_t last=0;
-  if(now-last>=1000){
-    last=now;
-    uint32_t phone=seen,air=radio,stamp=millis();
-    Serial.printf("DESK1 %d %d %d %u %u %u\n",paired?2:until?1:0,scanning,power,phone?stamp-phone:UINT32_MAX,air?stamp-air:UINT32_MAX,hits);
+  // Preserve the normal telemetry cadence. Extra messages expire automatically.
+  if(burst && now-started>=12000)burst=false;
+  bool regular=now-last>=1000;
+  if(regular || (burst && now-lastExtra>=250 && hits!=reported)){
+    portENTER_CRITICAL(&sampleMux);
+    uint32_t phone=seen,count=hits;
+    int rssi=power;
+    portEXIT_CRITICAL(&sampleMux);
+    uint32_t air=radio,stamp=millis();
+    if(regular)last=now;
+    lastExtra=now;
+    reported=count;
+    Serial.printf("%s %d %d %d %u %u %u\n",regular?"DESK1":"FAST1",
+      paired?2:until?1:0,scanning,rssi,phone?stamp-phone:UINT32_MAX,air?stamp-air:UINT32_MAX,count);
   }
   delay(15);
 }

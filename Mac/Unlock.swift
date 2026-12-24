@@ -115,6 +115,7 @@ final class ReturnAccess: ObservableObject {
   }
   @Published var note = ""
   var gate = ReturnGate()
+  private var warmedGeneration: Int?
   var generation = 0
   var observedCount: Int?
   private var pending = false
@@ -190,6 +191,12 @@ final class ReturnAccess: ObservableObject {
     guard gate.armed || pending else { return }
     let now = ProcessInfo.processInfo.systemUptime
     let valid = ready && opts.enabled && opts.lock && opts.wake && LocalLogin.localSession()
+    if opts.smart && valid && gate.armed && !home && warmedGeneration != generation
+      && a[3] < 1500 && a[2] >= max(opts.near, -62) && a[2] < 0 && awake() && idle() > 2 {
+      warmedGeneration = generation
+      // Read-only AX warm-up. Never retain a field or obtain credentials before final validation.
+      DispatchQueue.global(qos: .userInitiated).async { _ = LocalLogin.field() }
+    }
     if pending {
       if !valid || !home || a[0] != 2 || a[1] != 1 || a[4] >= 12000 || a[3] >= 1500
         || a[2] >= 0 || a[2] < max(opts.near, -65) || a[5] < (observedCount ?? 0)

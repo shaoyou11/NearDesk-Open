@@ -301,6 +301,15 @@ struct SettingsView: View {
         Toggle("提前亮屏", isOn: Binding(get: { p.options.quick }, set: { p.options.earlyWake = $0 }))
           .disabled(!p.options.wake)
       }
+      DeskChoices(
+        title: "回座解锁", icon: "bolt.shield", values: [0, 1],
+        selection: Binding(get: { p.options.smart ? 1 : 0 }, set: { p.options.smartReturn = $0 == 1 })
+      ) { $0 == 0 ? "标准" : "智能加速" }.disabled(!p.options.wake)
+      if p.options.smart {
+        Text(p.supportsBurst ? "亮屏后短时提高采样频率，仍需连续达标。"
+          : "需连接固件 1.5.6 或以上的 C3 才可提高采样频率。")
+          .font(.callout).foregroundStyle(.secondary)
+      }
       if !p.options.quick {
         DeskValue(
           title: "亮屏阈值", icon: "sun.max",

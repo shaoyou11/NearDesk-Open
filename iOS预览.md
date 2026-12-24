@@ -1,4 +1,4 @@
-# NearDesk iPhone 与 Mac 1.8.5
+# NearDesk iPhone 与 Mac 1.8.6
 
 iPhone 1.3（40）配合 Mac 联动版 1.8.5，可在「设置 → 离开工位」调整弱信号消失确认（3 秒或 6 秒）和自动锁定后熄屏。设置与 Mac 双向同步。离开延迟超过 20 秒时不加速。
 
@@ -73,3 +73,7 @@ Mac「通用 → iPhone 联动」显示本机快照时间和最近收到手机�
 ## 检查
 
 运行 test.sh 验证 Mac 逻辑，使用 swiftc Link/Desk.swift Tests/PhoneLink.swift -o private/PhoneLinkTest 编译后运行验证快照与指令时效。
+
+### 回座解锁模式
+
+Mac 1.8.6 和 iPhone 1.3（42）的「回到工位」提供标准与智能加速，默认标准。智能加速需 C3 固件 1.5.6 或更新版本才能提高采样频率。自动锁定后靠近亮屏，最多 12 秒额外上报新读数，仍需连续达标，手动锁定不会自动解锁。此选项不会开启自动解锁。

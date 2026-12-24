@@ -1,6 +1,6 @@
 # ESP32-C3 固件
 
-[下载 1.5.5 固件 ZIP](1.5.5/NearDesk-C3-1.5.5.zip) · [SHA-256](1.5.5/SHA256SUMS) · [源代码](../src/main.cpp) · [分区表](../layout.csv)
+[下载 1.5.6 固件 ZIP](1.5.6/NearDesk-C3-1.5.6.zip) · [SHA-256](1.5.6/SHA256SUMS) · [源代码](../src/main.cpp) · [分区表](../layout.csv)
 
 本包由仓库源码重新编译，已去除本机主目录前缀。包内仅包含 3 个镜像，无设备备份、配对记录或 NVS 镜像。构建号沿用根目录的 VERSION。已正常工作的 C3 不必为升级手机或 Mac 应用重新刷写。
 
@@ -12,8 +12,8 @@
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip NearDesk-C3-1.5.5.zip -d NearDesk-C3-1.5.5
-cd NearDesk-C3-1.5.5
+unzip NearDesk-C3-1.5.6.zip -d NearDesk-C3-1.5.6
+cd NearDesk-C3-1.5.6
 ls /dev/cu.usbmodem*
 ```
 
