@@ -107,7 +107,7 @@ import Foundation
       precondition(!r.accepted(by: desk.id, since: past, previous: r.date))
       precondition(!r.accepted(by: desk.id, since: r.date, previous: past))
     }
-    for kind in [Request.Kind.lossSeconds(3), .lossSeconds(6), .sleepAfterLock(false), .sleepAfterLock(true), .smartReturn(false), .smartReturn(true)] {
+    for kind in [Request.Kind.lossSeconds(3), .lossSeconds(6), .sleepAfterLock(false), .sleepAfterLock(true), .smartReturn(false), .smartReturn(true), .ignoreWeakRebound(false), .ignoreWeakRebound(true)] {
       let original = Request(target: desk.id, kind: kind)
       let request = try JSONDecoder().decode(Request.self, from: JSONEncoder().encode(original))
       var snapshot = desk
@@ -116,6 +116,7 @@ import Foundation
       switch kind {
       case .lossSeconds(let value): snapshot.lossSeconds = value
       case .sleepAfterLock(let value): snapshot.sleepAfterLock = value
+      case .ignoreWeakRebound(let value): snapshot.ignoreWeakRebound = value
       case .smartReturn(let value): snapshot.smartReturn = value
       default: preconditionFailure()
       }

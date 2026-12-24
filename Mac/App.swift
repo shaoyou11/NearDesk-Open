@@ -248,6 +248,8 @@ func brighten() -> Bool {
       var departureOnly = old
       departureOnly.lossConfirmation = o.lossConfirmation
       departureOnly.sleepAfterLock = o.sleepAfterLock
+      departureOnly.ignoreWeakRebound = o.ignoreWeakRebound
+      if old.filtersRebound != o.filtersRebound { self.detector.reboundBase = nil }
       departureOnly.smartReturn = o.smartReturn
       if old.smart != o.smart { self.detector.stopBoost() }
       if departureOnly == o { return }

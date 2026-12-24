@@ -8,6 +8,8 @@ struct Options: Codable, Equatable {
   var symbol = "自动"
   var lossConfirmation: Int?
   var sleepAfterLock: Bool?
+  var ignoreWeakRebound: Bool?
+  var filtersRebound: Bool { ignoreWeakRebound ?? true }
   var lossSeconds: Int { lossConfirmation == 6 ? 6 : 3 }
   var sleepsOnDeparture: Bool { sleepAfterLock ?? true }
   var nearbySeconds: Int?

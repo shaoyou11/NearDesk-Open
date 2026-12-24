@@ -291,6 +291,9 @@ struct SettingsView: View {
         ? "离开延迟超过 20 秒，按原延迟锁屏。"
         : "仅在信号持续减弱后消失时加速，仍需满足键鼠空闲和短暂离座设置。")
         .font(.callout).foregroundStyle(.secondary)
+      Toggle("忽略单次弱信号回升", isOn: Binding(
+        get: { p.options.filtersRebound }, set: { p.options.ignoreWeakRebound = $0 }
+      )).disabled(!p.options.lock || p.options.delay > 20)
       Toggle("自动锁定后熄屏", isOn: Binding(
         get: { p.options.sleepsOnDeparture }, set: { p.options.sleepAfterLock = $0 }
       )).disabled(!p.options.lock)

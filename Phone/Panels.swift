@@ -76,6 +76,13 @@ extension Connected {
       if delay > 20 {
         Text("离开延迟超过 20 秒，按原延迟锁屏。").font(.footnote).foregroundStyle(.secondary)
       }
+      if let enabled = mac.ignoreWeakRebound {
+        let filter = control("忽略单次弱信号回升", "waveform", enabled, Request.Kind.ignoreWeakRebound)
+          .disabled(!rules.lock || delay > 20)
+        if classic { filter } else { filter.settingRow(.sky) }
+      } else {
+        Text("更新至 Mac 1.8.7 并同步后可设置弱信号回升过滤。").font(.footnote).foregroundStyle(.secondary)
+      }
       if classic { display } else { display.settingRow(.lilac) }
     } else {
       Text("更新至 Mac 1.8.5 并同步后，可设置弱信号确认和锁定后熄屏。")

@@ -151,6 +151,7 @@ struct Desk: Codable, Identifiable {
   var delay: Int?, idle: Int?
   var lossSeconds: Int?, sleepAfterLock: Bool?
   var smartReturn: Bool?
+  var ignoreWeakRebound: Bool?
   var pushWake: Bool?, pushSleep: Bool?
   var rejection: String?
   var readOnly: Bool?
@@ -178,6 +179,7 @@ struct Request: Codable {
     case grace(Int)
     case lossSeconds(Int)
     case sleepAfterLock(Bool)
+    case ignoreWeakRebound(Bool)
     case smartReturn(Bool)
     case bark(Bool)
   }
@@ -221,6 +223,7 @@ struct Request: Codable {
     case .grace(let v): return d.grace == v
     case .lossSeconds(let v): return d.lossSeconds == v
     case .sleepAfterLock(let on): return d.sleepAfterLock == on
+    case .ignoreWeakRebound(let on): return d.ignoreWeakRebound == on
     case .smartReturn(let on): return d.smartReturn == on
     case .delay(let v): return d.delay == v
     case .idle(let v): return d.idle == v

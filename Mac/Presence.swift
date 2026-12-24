@@ -6,6 +6,8 @@ struct Detector {
   var lastGood = 0.0
   var lastCount = -1
   var departureSamples: [(time: Double, level: Int)] = []
+  var fadingSince: Double?
+  var reboundBase: Double?
   var nearbyHits = [Double]()
   var deskHits = [Double]()
   var weakSince: Double?
@@ -114,7 +116,18 @@ struct Detector {
         if r >= o.near { departureSamples.removeAll() }
         departureSamples.append((stamp, r))
         departureSamples.removeAll { stamp - $0.time > 16 }
-        if r >= o.far { lastGood = stamp }
+        // Keep the real deadline for immediate fallback if the phone returns or the option is disabled.
+        if r >= o.far {
+          let isolated = o.filtersRebound && o.delay <= 20 && r <= o.far + 2 && r < o.near
+            && fadingSince.map { stamp - $0 <= 30 } == true && reboundBase == nil
+          reboundBase = isolated ? lastGood : nil
+          fadingSince = nil
+          lastGood = stamp
+        } else if let first = departureSamples.first, first.level >= o.near,
+          stamp - first.time >= 4, r <= first.level - 10,
+          departureSamples.suffix(2).allSatisfy({ $0.level < o.far }) {
+          fadingSince = first.time
+        }
         if r >= max(-100, o.far - 9) { nearbyHits.append(stamp) }
         if r < o.far && weakSince == nil { weakSince = lastGood }
         if r >= o.near {
@@ -127,19 +140,32 @@ struct Detector {
       let normalDeadline = lastGood + Double(o.delay)
       let nearbyDeadline = (weakSince ?? lastGood) + Double(o.nearby)
       var deadline = grace ? nearbyDeadline : normalDeadline
+      let silent = a[3] >= o.lossSeconds * 1000
+      if !grace && o.delay <= 20 && o.filtersRebound, let base = reboundBase,
+        silent || (fresh && r < o.far) {
+        deadline = min(deadline, max(base + Double(o.delay), lastGood + Double(o.lossSeconds)))
+      }
       // Require a real near-to-weak transition followed by radio silence.
       // Preserve longer user delays, nearby grace and the keyboard idle gate.
-      if !grace, o.delay <= 20, a[3] >= o.lossSeconds * 1000, let first = departureSamples.first,
+      // Sparse fades may contain one borderline reading between three weak samples.
+      let tail = departureSamples.suffix(4)
+      let sparseFade = tail.count == 4 && (tail.first?.level ?? 0) < o.far
+        && tail.allSatisfy { $0.level <= o.far + 3 }
+        && tail.suffix(2).allSatisfy { $0.level < o.far }
+        && (tail.last?.time ?? 0) - (tail.first?.time ?? 0) >= 6
+      if !grace, o.delay <= 20, silent, let first = departureSamples.first,
         let last = departureSamples.last, first.level >= o.near,
         last.level <= first.level - 10, last.time - first.time >= 4,
         departureSamples.suffix(3).count == 3,
-        departureSamples.suffix(3).allSatisfy({ $0.level < o.far })
+        sparseFade || departureSamples.suffix(3).allSatisfy({ $0.level < o.far })
       {
         deadline = min(deadline, max(first.time + 12, last.time + Double(o.lossSeconds)))
       }
       if now >= deadline && idle() >= Double(o.idle) {
         departureSamples.removeAll()
         home = false
+        fadingSince = nil
+        reboundBase = nil
         away = true
         earlyRequest = nil
         near = []

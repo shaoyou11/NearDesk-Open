@@ -146,6 +146,47 @@ import Foundation
       z.step([2, 1, -41, 2200, 0, 1], now: 1, idle: 60, locked: true, options: Options()) == .none)
     precondition(
       z.step([2, 1, -41, 40, 0, 2], now: 2, idle: 60, locked: false, options: Options()) == .none)
+    // Reproduce a sparse departure and a late single rebound at the departure threshold.
+    do {
+      func replay(_ readings: [Int: Int], filter: Bool = true, idle: Double = 60,
+        delay: Int = 20, loss: Int = 3, grace: Int = 0) -> Int? {
+        var d = Detector()
+        d.home = true
+        var o = Options()
+        o.ignoreWeakRebound = filter
+        o.delay = delay
+        o.lossConfirmation = loss
+        o.nearbySeconds = grace
+        var sample = 0
+        for t in 0...55 {
+          if readings[t] != nil { sample = t }
+          if d.step([2, 1, readings[sample]!, (t-sample)*1000, 0, sample], now: Double(t),
+            idle: idle, locked: false, options: o) == .lock { return t }
+        }
+        return nil
+      }
+      let fade = [0: -54, 1: -71, 2: -73, 3: -80, 4: -76, 5: -84, 14: -81]
+      precondition(replay(fade) == 17)
+      precondition(replay(fade, loss: 6) == 20)
+      precondition(replay(fade, idle: 1) == nil)
+      precondition(replay(fade, delay: 45) == 49)
+      var rebound = [0: -55, 2: -73, 4: -82, 6: -83, 18: -79, 19: -86]
+      precondition(replay(rebound) == 22)
+      precondition(replay(rebound, filter: false) == 38)
+      precondition(replay(rebound, delay: 30) == 48)
+      precondition(replay(rebound, idle: 2) == nil)
+      rebound[19] = -78
+      precondition(replay(rebound) == 39)
+      rebound[19] = -54
+      precondition(replay(rebound) == 39)
+      rebound[18] = -74
+      rebound[19] = -85
+      precondition(replay(rebound) == 38)
+      rebound[18] = -79
+      rebound[20] = -82
+      precondition(replay(rebound, grace: 180) == 27)
+      print("离座衰减、回升过滤开关、持续回升、键鼠与短暂离座保护通过")
+    }
     var repeated = Detector()
     repeated.home = true
     for t in 0...20 {

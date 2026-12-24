@@ -309,6 +309,7 @@
       case .idle(let value): app.prefs.options.idle = value
       case .lossSeconds(let value): app.prefs.options.lossConfirmation = value
       case .sleepAfterLock(let on): app.prefs.options.sleepAfterLock = on
+      case .ignoreWeakRebound(let on): app.prefs.options.ignoreWeakRebound = on
       case .smartReturn(let on): app.prefs.options.smartReturn = on
       case .bark, .pushWake, .pushSleep:
         guard bark.configured else {
@@ -675,6 +676,7 @@
           || desk.delay != p.options.delay || desk.idle != p.options.idle
           || desk.lossSeconds != p.options.lossSeconds
           || desk.sleepAfterLock != p.options.sleepsOnDeparture
+          || desk.ignoreWeakRebound != p.options.filtersRebound
           || desk.smartReturn != p.options.smart
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
@@ -714,6 +716,7 @@
       desk.idle = p.options.idle
       desk.lossSeconds = p.options.lossSeconds
       desk.sleepAfterLock = p.options.sleepsOnDeparture
+      desk.ignoreWeakRebound = p.options.filtersRebound
       desk.smartReturn = p.options.smart
       desk.stamp = Date()
       guard publish else { return }
