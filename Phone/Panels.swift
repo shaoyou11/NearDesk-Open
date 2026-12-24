@@ -35,6 +35,30 @@ extension Connected {
       }.labelsHidden().pickerStyle(.menu).disabled(blocked).font(.subheadline)
     }
   }
+  @ViewBuilder private func departureControls(_ rules: Rules, delay: Int) -> some View {
+    if let seconds = mac.lossSeconds, let sleep = mac.sleepAfterLock {
+      let timing = HStack {
+        Label("弱信号消失确认", systemImage: "antenna.radiowaves.left.and.right.slash")
+        Spacer()
+        Picker("弱信号消失确认", selection: Binding(
+          get: { seconds }, set: { m.send(.lossSeconds($0), to: d.id) }
+        )) {
+          Text("3 秒").tag(3)
+          Text("6 秒").tag(6)
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 128)
+      }.disabled(blocked || !rules.lock || delay > 20)
+      let display = control("自动锁定后熄屏", "moon", sleep, Request.Kind.sleepAfterLock)
+        .disabled(!rules.lock)
+      if classic { timing.font(.subheadline) } else { timing.settingRow(.sky) }
+      if delay > 20 {
+        Text("离开延迟超过 20 秒，按原延迟锁屏。").font(.footnote).foregroundStyle(.secondary)
+      }
+      if classic { display } else { display.settingRow(.lilac) }
+    } else {
+      Text("更新至 Mac 1.8.5 并同步后，可设置弱信号确认和锁定后熄屏。")
+        .font(.footnote).foregroundStyle(.secondary)
+    }
+  }
   private var themeNames: [String] { ["松绿", "靛紫", "海蓝", "暖橙", "玫瑰"] }
   private func themeChoice(_ index: Int) -> some View {
     let color = themeColors[index]
@@ -243,6 +267,7 @@ extension Connected {
       if let delay = mac.delay, let idle = mac.idle {
         duration("离开延迟", "timer", delay, 10, kind: Request.Kind.delay).settingRow(.sky)
         duration("键鼠空闲", "keyboard", idle, 5, kind: Request.Kind.idle).settingRow(.lilac)
+        departureControls(r, delay: delay)
       }
       Text("短暂离座").font(.headline).padding(.top, 34).padding(.bottom, 15)
       HStack(spacing: 0) {
@@ -993,6 +1018,7 @@ extension Connected {
           if let delay = mac.delay, let idle = mac.idle {
             duration("离开延迟", "timer", delay, 10, kind: Request.Kind.delay)
             duration("键鼠空闲", "keyboard", idle, 5, kind: Request.Kind.idle)
+            departureControls(r, delay: delay)
           }
           HStack {
             Label("短暂离座", systemImage: "cup.and.saucer").font(.subheadline)

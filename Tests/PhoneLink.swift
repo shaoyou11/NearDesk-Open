@@ -94,7 +94,7 @@ import Foundation
     }
     let past = Date.distantPast
     func accepts(_ r: Request) -> Bool { r.accepted(by: desk.id, since: past, previous: past) }
-    for kind in [Request.Kind.grace(90), .idle(4), .idle(301), .delay(5), .delay(11), .delay(305)] {
+    for kind in [Request.Kind.grace(90), .lossSeconds(0), .lossSeconds(4), .lossSeconds(7), .idle(4), .idle(301), .delay(5), .delay(11), .delay(305)] {
       precondition(!accepts(Request(target: desk.id, kind: kind)))
     }
     for kind in [
@@ -106,6 +106,22 @@ import Foundation
       precondition(!r.accepted(by: UUID(), since: past, previous: past))
       precondition(!r.accepted(by: desk.id, since: past, previous: r.date))
       precondition(!r.accepted(by: desk.id, since: r.date, previous: past))
+    }
+    for kind in [Request.Kind.lossSeconds(3), .lossSeconds(6), .sleepAfterLock(false), .sleepAfterLock(true)] {
+      let original = Request(target: desk.id, kind: kind)
+      let request = try JSONDecoder().decode(Request.self, from: JSONEncoder().encode(original))
+      var snapshot = desk
+      snapshot.receipt = original.id
+      precondition(accepts(request) && !request.confirmed(by: snapshot))
+      switch kind {
+      case .lossSeconds(let value): snapshot.lossSeconds = value
+      case .sleepAfterLock(let value): snapshot.sleepAfterLock = value
+      default: preconditionFailure()
+      }
+      let response = try JSONDecoder().decode(Desk.self, from: JSONEncoder().encode(snapshot))
+      precondition(request.confirmed(by: response))
+      snapshot.receipt = UUID()
+      precondition(!request.confirmed(by: snapshot))
     }
     let lock = Request(target: desk.id, kind: .lock)
     desk.receipt = lock.id

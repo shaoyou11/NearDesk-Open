@@ -307,6 +307,8 @@
       case .grace(let value): app.prefs.options.nearbySeconds = value
       case .delay(let value): app.prefs.options.delay = value
       case .idle(let value): app.prefs.options.idle = value
+      case .lossSeconds(let value): app.prefs.options.lossConfirmation = value
+      case .sleepAfterLock(let on): app.prefs.options.sleepAfterLock = on
       case .bark, .pushWake, .pushSleep:
         guard bark.configured else {
           desk.rejection = "请先在 Mac 配置 Bark"
@@ -670,6 +672,8 @@
       let resting = secure && !lit && p.state == "已离开"
       let changed = dirty || desk.connected != connected || desk.grace != p.options.nearby
           || desk.delay != p.options.delay || desk.idle != p.options.idle
+          || desk.lossSeconds != p.options.lossSeconds
+          || desk.sleepAfterLock != p.options.sleepsOnDeparture
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
           || desk.firmware != p.firmware
@@ -706,6 +710,8 @@
       desk.grace = p.options.nearby
       desk.delay = p.options.delay
       desk.idle = p.options.idle
+      desk.lossSeconds = p.options.lossSeconds
+      desk.sleepAfterLock = p.options.sleepsOnDeparture
       desk.stamp = Date()
       guard publish else { return }
       forceSync = false

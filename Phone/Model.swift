@@ -79,6 +79,8 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     case .grace(let t): d.grace = t
     case .delay(let t): d.delay = t
     case .idle(let t): d.idle = t
+    case .lossSeconds(let t): d.lossSeconds = t
+    case .sleepAfterLock(let on): d.sleepAfterLock = on
     default: break
     }
     return d
