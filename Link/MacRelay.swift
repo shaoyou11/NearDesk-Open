@@ -56,8 +56,14 @@
     static let shared = MacRelay()
     private let defaults = UserDefaults.standard
     private var desk = Desk()
+    // Local views read the same history without requesting an iCloud refresh.
+    var attendanceEvents: [Moment]? {
+      since != nil && defaults.bool(forKey: "phoneLink") ? desk.events : nil
+    }
     private var sampling = false
     private var latestVitals: MacVitals?
+    var machineName: String { desk.name }
+    var localVitals: MacVitals? { latestVitals }
     private func updateVitals() {
       guard !sampling, latestVitals.map({ $0.sampled.timeIntervalSinceNow < -43 }) ?? true else { return }
       sampling = true

@@ -113,7 +113,7 @@ struct BarkSettings: View {
   @Environment(\.accessibilityReduceMotion) var reduced
   var body: some View {
     DeskPage {
-      DeskCard {
+      DeskCard(tone:Paper.lime) {
         HStack(spacing: 12) {
           DeskBadge(symbol: "iphone.radiowaves.left.and.right")
           VStack(alignment: .leading, spacing: 4) {
@@ -126,12 +126,12 @@ struct BarkSettings: View {
             !bark.configured)
         }
       }
-      DeskCard("屏幕事件") {
+      DeskCard("屏幕事件", tone:Paper.peach) {
         Toggle(isOn: $bark.wake) { Label("显示器亮屏", systemImage: "sun.max") }
         Divider()
         Toggle(isOn: $bark.sleep) { Label("显示器熄屏", systemImage: "moon") }
       }.disabled(!bark.enabled)
-      DeskCard("设备与连接") {
+      DeskCard("设备与连接", tone:Paper.sky) {
         if bark.configured {
           HStack {
             Label("密钥已保存到本机钥匙串", systemImage: "key")

@@ -17,7 +17,7 @@ struct UnlockSettings: View {
   private let names = ["日", "一", "二", "三", "四", "五", "六"]
   var body: some View {
     DeskPage {
-      DeskCard {
+      DeskCard(tone:Paper.lime) {
         Toggle(
           "回到工位自动解锁",
           isOn: Binding(
@@ -34,7 +34,7 @@ struct UnlockSettings: View {
         Text("只在 NearDesk 自动锁屏后尝试。手动锁屏、重启或断线后需手动解锁。").foregroundStyle(.secondary)
         if !access.note.isEmpty { Text(access.note).foregroundStyle(.secondary) }
       }
-      DeskCard {
+      DeskCard(tone:Paper.sky) {
         Toggle(
           "限制日期和时间 · 北京时间",
           isOn: Binding(
@@ -133,7 +133,7 @@ struct UnlockSettings: View {
             value: hours.allows(c.date) ? "当前符合计划" : "当前仅手动解锁")
         }.font(.callout).foregroundStyle(.secondary)
       }
-      DeskCard {
+      DeskCard(tone:Paper.peach) {
         HStack {
           Label(access.configured ? "凭据已存入本机钥匙串" : "未设置登录凭据", systemImage: "key")
           Spacer()

@@ -47,49 +47,62 @@ struct SettingsView: View {
       appearance == "自动" ? nil : NSAppearance(named: appearance == "深色" ? .darkAqua : .aqua)
   }
   @ObservedObject var p: Preferences
+  @AppStorage("journalStyle") private var journal = true
+  @AppStorage("deskMotion") private var animate = true
+  @State private var filter = EventKind.all
   @State var tab = 0
   @State private var details = false
   @State var ask = false
+  @State private var historyDate: Date? = Date()
   @Namespace private var selection
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State var hover: Int?
-  var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.24) }
+  var motion: Animation? { reduceMotion || !animate ? nil : .smooth(duration: 0.24) }
   let titles = ["设备", "锁屏与亮屏", "信号校准", "配件", "显示器", "运行记录", "通用", "自动解锁", "Bark 推送"]
   let symbols = [
     "iphone", "lock.display", "waveform.path.ecg", "keyboard", "display", "clock.arrow.circlepath",
     "gearshape", "lock.open", "bell.badge",
   ]
+  @ViewBuilder private var navigation: some View {
+    ForEach([0, 1, 7, 8, 2, 3, 4, 5, 6], id: \.self) { i in
+      if i == 3 || i == 5 { Divider().padding(.vertical, 4) }
+      Button {
+        withAnimation(motion) { tab = i }
+      } label: {
+        HStack(spacing: 10) {
+          Image(systemName: symbols[i]).symbolEffect(
+            .bounce, options: .nonRepeating, value: tab == i && animate && !reduceMotion
+          ).frame(width: 22).foregroundStyle(
+            tab == i ? (journal ? Paper.green : Color.white) : theme.accent(scheme))
+          Text(titles[i])
+          Spacer()
+        }.padding(10).contentShape(Rectangle()).background {
+          if tab == i {
+            RoundedRectangle(cornerRadius: 12).fill(
+              LinearGradient(
+                colors: journal ? [Paper.lime, Paper.lime] : theme.gradient,
+                startPoint: .leading, endPoint: .trailing)
+            ).matchedGeometryEffect(id: "selection", in: selection)
+          } else if hover == i {
+            RoundedRectangle(cornerRadius: 12).fill(.secondary.opacity(0.08))
+          }
+        }.onHover { over in hover = over ? i : nil }
+      }.buttonStyle(DeskPress()).foregroundStyle(
+        tab == i ? (journal ? Paper.green : Color.white) : Color.primary)
+    }
+  }
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 5) {
         HStack {
-          Spacer()
-          Text("NearDesk").font(.system(size: 15, weight: .semibold, design: .rounded))
-            .foregroundStyle(.secondary)
-        }.frame(height: 24).padding(.bottom, 12)
-        ForEach([0, 1, 7, 8, 2, 3, 4, 5, 6], id: \.self) { i in
-          if i == 3 || i == 5 { Divider().padding(.vertical, 4) }
-          Button {
-            withAnimation(motion) { tab = i }
-          } label: {
-            HStack(spacing: 10) {
-              Image(systemName: symbols[i]).frame(width: 22).foregroundStyle(
-                tab == i ? Color.white : theme.accent(scheme))
-              Text(titles[i])
-              Spacer()
-            }.padding(10).contentShape(Rectangle()).background {
-              if tab == i {
-                RoundedRectangle(cornerRadius: 12).fill(
-                  LinearGradient(
-                    colors: theme.gradient,
-                    startPoint: .leading, endPoint: .trailing)
-                ).matchedGeometryEffect(id: "selection", in: selection)
-              } else if hover == i {
-                RoundedRectangle(cornerRadius: 12).fill(.secondary.opacity(0.08))
-              }
-            }.onHover { over in hover = over ? i : nil }
-          }.buttonStyle(DeskPress()).foregroundStyle(tab == i ? Color.white : Color.primary)
-        }
+          if !journal { Spacer() }
+          Text("NearDesk").font(
+            .system(size: journal ? 22 : 15, weight: .semibold, design: .rounded)
+          )
+          .foregroundStyle(journal ? Paper.ink : Color.secondary)
+        }.frame(height: journal ? 62 : 24, alignment: .bottom).padding(.leading, journal ? 10 : 0)
+          .padding(.bottom, 12)
+        navigation
         Spacer()
         Button {
           details.toggle()
@@ -103,18 +116,36 @@ struct SettingsView: View {
         }.buttonStyle(DeskPress()).popover(isPresented: $details, arrowEdge: .trailing) {
           C3Details(p: p)
         }
-      }.padding(14).frame(width: 184).frame(maxHeight: .infinity).background(.ultraThinMaterial)
+      }.padding(14).frame(width: 194).frame(maxHeight: .infinity).background(.ultraThinMaterial)
+        .background(journal ? Paper.soft : Color.clear)
       Divider()
       VStack(alignment: .leading, spacing: 0) {
         if tab == 3 {
           Panel()
         } else {
           HStack(spacing: 10) {
-            DeskBadge(symbol: symbols[tab])
+            if !journal {
+              DeskBadge(symbol: symbols[tab])
+            } else if [2, 5, 6].contains(tab) {
+              Image(tab == 2 ? "JournalChip" : tab == 5 ? "JournalCalendar" : "JournalGear")
+                .resizable().scaledToFit().frame(width: 44, height: 40).accessibilityHidden(true)
+            }
             Text(titles[tab]).font(.system(size: 21, weight: .semibold))
             Spacer()
+            if tab == 0 && journal && p.mode == 0 { Button("开始配对") { p.pair?() } }
+            if tab == 0 && journal && p.mode == 1 {
+              Text("在 iPhone 蓝牙设置里选择 Desk C3").foregroundStyle(.secondary)
+            }
+            if tab == 0 && journal { Toggle("工位感知", isOn: $p.options.enabled).toggleStyle(.switch) }
+            if journal && tab == 1 {
+              Label(
+                p.options.lock ? "离开 " + String(p.options.delay) + " 秒" : "自动锁屏已关闭",
+                systemImage: "lock"
+              )
+              .foregroundStyle(.secondary)
+            }
             if tab == 1 { Button(p.testing ? "测试中…" : "测试亮屏…") { ask = true }.disabled(p.testing) }
-          }.padding(.horizontal, 22).padding(.top, 18)
+          }.frame(height: 40).padding(.horizontal, 22).padding(.top, 18)
           if tab == 8 {
             BarkSettings()
           } else if tab == 7 {
@@ -126,7 +157,7 @@ struct SettingsView: View {
           } else {
             DeskPage {
               switch tab {
-              case 0: device
+              case 0: if journal { JournalHome(p: p, tab: $tab) } else { device }
               case 1: rules
               case 2: calibration
               default: general
@@ -134,12 +165,22 @@ struct SettingsView: View {
             }
           }
         }
-      }.id(tab).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
-        .frame(width: 670, height: 590, alignment: .topLeading).background(
-          Color(nsColor: .windowBackgroundColor).overlay(
-            theme.accent(scheme).opacity(scheme == .dark ? 0.025 : 0.035)))
-    }.frame(width: 855, height: 590).ignoresSafeArea().environment(\.deskTheme, theme)
+      }.id(tab).transition(
+        reduceMotion || !animate ? .identity : .opacity.combined(with: .offset(y: 4))
+      )
+      .frame(width: 745, height: 658, alignment: .topLeading).background(
+        (journal ? Paper.base : Color(nsColor: .windowBackgroundColor)).overlay(
+          theme.accent(scheme).opacity(journal ? 0 : (scheme == .dark ? 0.025 : 0.035))))
+    }.frame(width: 940, height: 658).ignoresSafeArea().environment(\.deskTheme, theme)
+      .foregroundStyle(journal ? Paper.ink : Color.primary)
       .tint(theme.accent(scheme))
+      .environment(\.journalStyle, journal)
+      .onReceive(NotificationCenter.default.publisher(for: .deskHistory)) { _ in
+        tab = 5
+        historyDate = Date()
+        filter = .all
+      }
+      .transaction { if !animate { $0.disablesAnimations = true } }
       .onChange(of: appearance, initial: true) { _, _ in updateAppearance() }
       .onAppear { p.live = tab == 0 || tab == 2 }
       .onChange(of: tab) { _, next in p.live = next == 0 || next == 2 }
@@ -177,19 +218,23 @@ struct SettingsView: View {
       }.padding(.vertical, 6)
       Toggle("启用工位感知", isOn: $p.options.enabled)
     }
+    AttendanceCard(p: p, date: nil)
     DeskCard("蓝牙信号") { graph }
-    DeskCard("最近事件") {
-      HStack {
-        Text(p.entries.first?.text ?? "暂无记录")
-        Spacer()
-        if let e = p.entries.first {
-          Text(e.date, formatter: Self.format).monospacedDigit().foregroundStyle(.secondary)
+    HStack {
+      Text("最近事件").foregroundStyle(.secondary)
+      Text(p.entries.first?.text ?? "暂无记录").lineLimit(1)
+      Spacer()
+      if let e = p.entries.first {
+        if journal {
+          Image(systemName: EventKind(e.text).symbol).frame(width: 30, height: 30)
+            .background(EventKind(e.text).color, in: RoundedRectangle(cornerRadius: 10))
         }
+        Text(e.date, formatter: Self.format).monospacedDigit().foregroundStyle(.secondary)
       }
     }
   }
   @ViewBuilder var rules: some View {
-    DeskCard("离开工位") {
+    DeskCard("离开工位", tone: Paper.peach) {
       Toggle("自动锁定 Mac", isOn: $p.options.lock)
       Divider()
       DeskValue(
@@ -206,7 +251,7 @@ struct SettingsView: View {
           ? "持续收到附近弱信号时延后锁屏。信号消失按离开延迟处理，仍需键鼠空闲。" : "宽限未启用。持续弱信号和信号消失均使用离开延迟。"
       ).font(.callout).foregroundStyle(.secondary)
     }
-    DeskCard("回到工位") {
+    DeskCard("回到工位", tone: Paper.lime) {
       HStack(spacing: 36) {
         Toggle("靠近自动亮屏", isOn: $p.options.wake)
         Toggle("提前亮屏", isOn: Binding(get: { p.options.quick }, set: { p.options.earlyWake = $0 }))
@@ -245,7 +290,7 @@ struct SettingsView: View {
     }
   }
   @ViewBuilder var calibration: some View {
-    DeskCard { graph }
+    DeskCard(tone: Paper.sky) { graph }
     DeskCard("信号阈值") {
       DeskValue(
         title: "靠近", icon: "arrow.down.left", value: $p.options.near,
@@ -255,7 +300,7 @@ struct SettingsView: View {
         range: (-100)...(p.options.near - 5), unit: " dBm")
       Text("数值越接近 0，信号越强。两个阈值至少相差 5 dBm，减少反复触发。").foregroundStyle(.secondary)
     }
-    DeskCard("在座校准") {
+    DeskCard("在座校准", tone: Paper.lime) {
       Text("将手机放在平时的位置。根据最近 30 秒的信号中位数计算建议值，点击后生效。")
       HStack {
         Button(p.suggested.map { "应用建议   \($0) / \($0-11) dBm" } ?? "等待 10 个有效样本") {
@@ -277,20 +322,47 @@ struct SettingsView: View {
     }
   }
   var history: some View {
-    VStack(alignment: .leading) {
+    let key = historyDate.map(SecurityPlan.key)
+    let entries = p.entries.filter {
+      (key == nil || SecurityPlan.key($0.date) == key)
+        && (filter == .all || EventKind($0.text) == filter)
+    }
+    return VStack(alignment: .leading, spacing: 10) {
+
       HStack {
+        Button("全部日期") { historyDate = nil }.disabled(historyDate == nil)
+        Button("今天") { historyDate = Date() }
+        DatePicker(
+          "按日查看", selection: Binding(get: { historyDate ?? Date() }, set: { historyDate = $0 }),
+          in: ...Date(), displayedComponents: .date
+        )
+        .environment(\.locale, Locale(identifier: "zh_CN"))
+        .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai")!)
+        .labelsHidden()
         Text("最近 200 条事件 · 北京时间").foregroundStyle(.secondary)
         Spacer()
         Button("蓝牙信号日志") {
           NSWorkspace.shared.activateFileViewerSelecting([SignalTrace.file])
         }.help("在访达中查看本机信号变化和回座计数")
       }.padding(.horizontal, 24)
-      List(p.entries) { e in
+      if historyDate != nil {
+        WeekPicker(date: $historyDate, entries: p.entries).padding(.horizontal, 22)
+      }
+      AttendanceCard(p: p, date: historyDate).padding(.horizontal, 22)
+      Picker("事件", selection: $filter) {
+        ForEach(EventKind.allCases, id: \.self) { kind in Text(kind.rawValue).tag(kind) }
+      }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 22)
+      List(entries) { e in
         HStack(spacing: 16) {
+          if journal {
+            Image(systemName: EventKind(e.text).symbol).frame(width: 30, height: 30)
+              .background(EventKind(e.text).color, in: RoundedRectangle(cornerRadius: 10))
+          }
           Text(e.date, formatter: Self.format).monospacedDigit().foregroundStyle(.secondary)
           Text(e.text)
         }.padding(.vertical, 5)
-      }.listStyle(.inset)
+      }.listStyle(.inset).scrollContentBackground(.hidden)
+        .overlay { if entries.isEmpty { Text("当天暂无事件记录").foregroundStyle(.secondary) } }
     }.padding(.vertical, 14)
   }
   static let format: DateFormatter = {
@@ -300,7 +372,9 @@ struct SettingsView: View {
     return f
   }()
   @ViewBuilder var general: some View {
+    StylePicker(journal: $journal)
     DeskCard("外观") {
+      Toggle(isOn: $animate) { GeneralLabel(icon: "sparkles", title: "图标动画") }
       HStack {
         GeneralLabel(icon: "circle.lefthalf.filled", title: "明暗模式")
         Spacer()
@@ -336,7 +410,7 @@ struct SettingsView: View {
       }.padding(.vertical, 5)
     }
     #if DESK_LINK
-      DeskCard("iPhone 联动") {
+      DeskCard("iPhone 联动", tone: Paper.sky) {
         PhoneToggle()
       }
     #endif
@@ -344,12 +418,12 @@ struct SettingsView: View {
       Toggle(isOn: Binding(get: { p.startup }, set: p.login)) {
         GeneralLabel(icon: "power", title: "登录时启动 NearDesk")
       }
-        .onReceive(
-          NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-        ) { _ in
-          p.startup = SMAppService.mainApp.status == .enabled
-          if p.startup { p.startupMessage = "" }
-        }
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      ) { _ in
+        p.startup = SMAppService.mainApp.status == .enabled
+        if p.startup { p.startupMessage = "" }
+      }
 
       if !p.startupMessage.isEmpty {
         HStack {
@@ -369,7 +443,10 @@ struct SettingsView: View {
         .font(.callout).foregroundStyle(.secondary).padding(.leading, 29)
     }
     HStack {
-      GeneralLabel(icon: "info.circle", title: "NearDesk " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""))
+      GeneralLabel(
+        icon: "info.circle",
+        title: "NearDesk "
+          + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""))
       Spacer()
       Text("信号在本机处理，蓝牙配对信息保存在 C3 上。")
     }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16)
@@ -407,17 +484,35 @@ struct SignalStrip: View {
       line(far, .orange, true)
       var path = Path()
       var last: CGPoint?
+      var fill = Path()
+      var origin: CGFloat?
+      func closeArea() {
+        guard let x = origin, let last else { return }
+        fill.addLine(to: CGPoint(x: last.x, y: size.height))
+        fill.addLine(to: CGPoint(x: x, y: size.height))
+        fill.closeSubpath()
+      }
       for pt in points {
         let age = now.timeIntervalSince(pt.id)
         guard age < 60 else { continue }
         let xy = CGPoint(x: width * (1 - age / 60), y: y(pt.value))
         if let prior = last, xy.x - prior.x < width / 12 {
           path.addLine(to: xy)
+          fill.addLine(to: xy)
         } else {
+          closeArea()
+          origin = xy.x
+          fill.move(to: xy)
           path.move(to: xy)
         }
         last = xy
       }
+      closeArea()
+      context.fill(
+        fill,
+        with: .linearGradient(
+          Gradient(colors: [theme.accent(scheme).opacity(0.26), .clear]),
+          startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
       context.stroke(
         path, with: .color(theme.accent(scheme)),
         style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
@@ -426,6 +521,129 @@ struct SignalStrip: View {
           Path(ellipseIn: CGRect(x: last.x - 4, y: last.y - 4, width: 8, height: 8)),
           with: .color(theme.accent(scheme)))
       }
+    }
+  }
+}
+
+extension Preferences {
+  func attendanceSnapshot(now: Date = Date()) -> Desk {
+    var snapshot = Desk()
+    snapshot.stamp = now
+    snapshot.connected = mode == 2 && options.enabled
+    snapshot.state = state
+    // A pending leave countdown is still part of the last confirmed seated span.
+    if state.hasPrefix("离开确认中") || state.hasPrefix("手机在附近") || state == "正在操作，暂缓锁屏" {
+      snapshot.state = "在工位"
+    }
+    #if DESK_LINK
+      if let events = MacRelay.shared.attendanceEvents, !events.isEmpty {
+        snapshot.events = events
+        return snapshot
+      }
+    #endif
+    snapshot.events = entries.compactMap { entry in
+      let title: String
+      switch entry.text {
+      case "确认在座", "回到工位": title = entry.text
+      case "确认离开": title = "已离开"
+      case "已暂停工位感知", "C3 连接中断": title = "已暂停"
+      default: return nil
+      }
+      return Moment(id: entry.id, date: entry.date, title: title, icon: "")
+    }
+    return snapshot
+  }
+}
+
+struct AttendanceCard: View {
+  @ObservedObject var p: Preferences
+  let date: Date?
+  @Environment(\.deskTheme) private var theme
+  @Environment(\.colorScheme) private var scheme
+  @State private var details = false
+  static let clock: DateFormatter = {
+    let f = DateFormatter()
+    f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    f.dateFormat = "HH:mm"
+    return f
+  }()
+  static func interval(_ span: DeskDay.Span) -> String {
+    Self.clock.string(from: span.start) + " – "
+      + (SecurityPlan.key(span.end) == SecurityPlan.key(span.start)
+        ? Self.clock.string(from: span.end) : "24:00")
+  }
+  var body: some View {
+    TimelineView(.everyMinute) { _ in
+      let now = Date()
+      let today = date.map { SecurityPlan.key($0) == SecurityPlan.key(now) } ?? true
+      let day = DeskDay(p.attendanceSnapshot(now: now), on: today ? nil : date, now: now)
+      let accent = theme.accent(scheme)
+      DeskCard {
+        HStack {
+          Label(today ? "今日工位" : SecurityPlan.key(day.start), systemImage: "clock")
+            .font(.headline)
+          Spacer()
+          if let start = day.current {
+            Text("连续在座 " + DeskDay.duration(day.end.timeIntervalSince(start))).foregroundStyle(
+              accent)
+          } else if let away = day.lastAway {
+            Text("上次离开 " + Self.interval(away)).foregroundStyle(.secondary)
+          }
+          Text("累计 " + DeskDay.duration(day.total))
+          Text("离开 \(day.spans.filter { !$0.seated }.count) 次").foregroundStyle(.secondary)
+          Button("明细") { details = true }.disabled(day.spans.isEmpty)
+            .popover(isPresented: $details) {
+              DayDetails(day: day)
+            }
+        }
+        if day.spans.isEmpty {
+          Text("暂无在座或离开记录").foregroundStyle(.secondary).font(.caption)
+        } else {
+          GeometryReader { geo in
+            let scale = geo.size.width / max(1, day.end.timeIntervalSince(day.start))
+            ZStack(alignment: .leading) {
+              Rectangle().fill(.primary.opacity(0.05))
+              ForEach(day.spans) { span in
+                Rectangle().fill(span.seated ? accent : Color.secondary.opacity(0.26))
+                  .frame(width: span.end.timeIntervalSince(span.start) * scale)
+                  .offset(x: span.start.timeIntervalSince(day.start) * scale)
+              }
+            }.clipShape(Capsule())
+          }.frame(height: 8)
+          HStack {
+            Text(day.start, formatter: Self.clock)
+            Spacer()
+            Text("在座").foregroundStyle(accent)
+            Text("离开").foregroundStyle(.secondary)
+            Spacer()
+            Text(today ? Self.clock.string(from: day.end) : "24:00")
+          }.font(.caption).foregroundStyle(.secondary)
+        }
+      }.monospacedDigit()
+    }
+  }
+}
+
+struct DayDetails: View {
+  let day: DeskDay
+  var body: some View {
+    let accent = Color.accentColor
+    if day.spans.isEmpty {
+      Text("暂无在座或离开记录").padding()
+    } else {
+      ScrollView {
+        LazyVStack(spacing: 10) {
+          ForEach(day.spans.reversed()) { span in
+            HStack {
+              Text(span.seated ? "在座" : "离开").foregroundStyle(span.seated ? accent : .secondary)
+              Spacer()
+              Text(AttendanceCard.interval(span))
+              Text(DeskDay.duration(span.end.timeIntervalSince(span.start)))
+                .frame(width: 120, alignment: .trailing)
+            }
+          }
+        }.padding()
+      }.frame(width: 340, height: min(300, 30 + CGFloat(day.spans.count) * 29))
     }
   }
 }

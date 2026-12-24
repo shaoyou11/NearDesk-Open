@@ -1,4 +1,4 @@
-# NearDesk iPhone 与 Mac 1.7.8
+# NearDesk iPhone 与 Mac 1.7.9
 
 ## 工位首页
 

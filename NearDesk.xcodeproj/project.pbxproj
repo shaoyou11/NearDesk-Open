@@ -43,6 +43,7 @@
 		C2BBE1639172612FF4847D68 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02D16E6CDA3CC72BAB6077C7 /* Device.swift */; };
 		C5A6A8ED352BB7060A4F9AE6 /* MacRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DB46893D4B36A3682E5013 /* MacRelay.swift */; };
 		C606A50781D65C10E8794EC1 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0E4D0342E0D74B440A4BE6 /* Settings.swift */; };
+		A179A50781D65C10E8794EC1 /* Journal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1794D0342E0D74B440A4BE6 /* Journal.swift */; };
 		C9FBBBF3B8EA8263A8BBC1AE /* MacRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DB46893D4B36A3682E5013 /* MacRelay.swift */; };
 		CAD5AE45D3270780B24122E3 /* AlertFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4FA75A67CB708E806E88808 /* AlertFeed.swift */; };
 		CBC07EF8366A2DA73B489684 /* Layout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41BED3A2BD0C24682285A36B /* Layout.swift */; };
@@ -50,6 +51,7 @@
 		FA832AEE445505C836C1568A /* Remap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0E13C9EA72715C4A939C158 /* Remap.swift */; };
 		FAA140A517C4B3D549F81B52 /* Desk.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9C9A7809FBE4746D602A3B6 /* Desk.swift */; };
 		FF5490C87188CC31AFD89DE1 /* NearDesk.icns in Resources */ = {isa = PBXBuildFile; fileRef = 90846054DEB1CBF984CEE262 /* NearDesk.icns */; };
+		A17990C87188CC31AFD89DE1 /* Artwork.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1796054DEB1CBF984CEE262 /* Artwork.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -83,6 +85,7 @@
 		228F3EB7B9D4DC4F481C5AEC /* Link.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Link.entitlements; sourceTree = "<group>"; };
 		2511E6D80226A3DA303C019E /* NearDesk.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NearDesk.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2B0E4D0342E0D74B440A4BE6 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		A1794D0342E0D74B440A4BE6 /* Journal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Journal.swift; sourceTree = "<group>"; };
 		2CAEB6EEA9323E825734D6EB /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		3011A652EE131A0AED49511E /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		3065ED28DBF78C85BAEDE760 /* UnlockSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockSettings.swift; sourceTree = "<group>"; };
@@ -105,6 +108,7 @@
 		8B9EB245D6A6320F6F8FDC09 /* PulseController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PulseController.swift; sourceTree = "<group>"; };
 		8BAC0676B1FBA7E7EB8637CC /* FaceApproval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceApproval.swift; sourceTree = "<group>"; };
 		90846054DEB1CBF984CEE262 /* NearDesk.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = NearDesk.icns; sourceTree = "<group>"; };
+		A1796054DEB1CBF984CEE262 /* Artwork.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Artwork.xcassets; sourceTree = "<group>"; };
 		AEB82CA79EF883AF595CE75C /* Serial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Serial.swift; sourceTree = "<group>"; };
 		B0E13C9EA72715C4A939C158 /* Remap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remap.swift; sourceTree = "<group>"; };
 		B2887CC9E2BA7283B1C2B86F /* KVS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KVS.entitlements; sourceTree = "<group>"; };
@@ -226,11 +230,13 @@
 				41BED3A2BD0C24682285A36B /* Layout.swift */,
 				228F3EB7B9D4DC4F481C5AEC /* Link.entitlements */,
 				90846054DEB1CBF984CEE262 /* NearDesk.icns */,
+				A1796054DEB1CBF984CEE262 /* Artwork.xcassets */,
 				2CAEB6EEA9323E825734D6EB /* Preferences.swift */,
 				184D1549FC71B47EFB680C0A /* Presence.swift */,
 				377B65B4C97EC43E8418EEFE /* ScreenNotice.swift */,
 				AEB82CA79EF883AF595CE75C /* Serial.swift */,
 				2B0E4D0342E0D74B440A4BE6 /* Settings.swift */,
+				A1794D0342E0D74B440A4BE6 /* Journal.swift */,
 				4D2CA804F7C77049E90CB689 /* SignalTrace.swift */,
 				4EBA692299328F6934480321 /* Unlock.swift */,
 				3065ED28DBF78C85BAEDE760 /* UnlockSettings.swift */,
@@ -375,6 +381,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FF5490C87188CC31AFD89DE1 /* NearDesk.icns in Resources */,
+				A17990C87188CC31AFD89DE1 /* Artwork.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -449,6 +456,7 @@
 				C1FAD6501C161782EC6E6153 /* ScreenNotice.swift in Sources */,
 				B75DE2905B758D807B2F996A /* Serial.swift in Sources */,
 				C606A50781D65C10E8794EC1 /* Settings.swift in Sources */,
+				A179A50781D65C10E8794EC1 /* Journal.swift in Sources */,
 				56303D79DA44DCED22DCE610 /* SignalTrace.swift in Sources */,
 				6BA6C96B997F063C93B01FCB /* Unlock.swift in Sources */,
 				31E564DF24E64228EAEECC09 /* UnlockSettings.swift in Sources */,
@@ -518,7 +526,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.8;
+				MARKETING_VERSION = 1.7.9;
 				PRODUCT_BUNDLE_IDENTIFIER = local.example.NearDesk;
 				PRODUCT_NAME = NearDesk;
 				SDKROOT = macosx;
@@ -740,7 +748,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.8;
+				MARKETING_VERSION = 1.7.9;
 				PRODUCT_BUNDLE_IDENTIFIER = local.example.NearDesk;
 				PRODUCT_NAME = NearDesk;
 				SDKROOT = macosx;

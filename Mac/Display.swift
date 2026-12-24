@@ -206,7 +206,7 @@ struct DisplayPane: View {
   @State var confirm = false
   var body: some View {
     DeskPage {
-      DeskCard {
+      DeskCard(tone:Paper.sky) {
         HStack(spacing: 14) {
           DeskBadge(symbol: "display")
           VStack(alignment: .leading, spacing: 5) {
@@ -255,7 +255,19 @@ struct DisplayPane: View {
           }.disabled(d.busy || !d.pending.isEmpty).padding(.vertical, 4)
         }
       }
-      DeskCard("多屏排列") {
+      if !readScreens().isEmpty {
+        DeskCard("当前屏幕") {
+          ForEach(readScreens(),id:\.id) { screen in
+            HStack {
+              Label(screen.label,systemImage:"display")
+              if screen.id == CGMainDisplayID() { Text("主屏幕").font(.caption).foregroundStyle(Paper.green) }
+              Spacer()
+              Text("\(Int(screen.rect.width)) × \(Int(screen.rect.height)) pt").monospacedDigit()
+            }
+          }
+        }
+      }
+      DeskCard("多屏排列", tone:Paper.violet) {
         HStack {
           VStack(alignment: .leading, spacing: 4) {
             Text("DSPA 屏幕排列校准").font(.headline)

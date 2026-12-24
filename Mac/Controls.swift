@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var journalStyle = false
+}
+extension Notification.Name {
+  static let deskHistory = Notification.Name("NearDesk.ShowHistory")
+}
 struct DeskPress: ButtonStyle {
   @Environment(\.accessibilityReduceMotion) var reduced
   func makeBody(configuration: Configuration) -> some View {
@@ -11,10 +17,12 @@ struct DeskPress: ButtonStyle {
 struct DeskPage<Content: View>: View {
   @ViewBuilder var content: Content
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) { content }
-      .padding(.horizontal, 22).padding(.vertical, 15)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .toggleStyle(DeskToggle())
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) { content }
+        .padding(.horizontal, 22).padding(.vertical, 15)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .toggleStyle(DeskToggle())
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 struct DeskToggle: ToggleStyle {
@@ -27,23 +35,41 @@ struct DeskToggle: ToggleStyle {
   }
 }
 struct DeskCard<Content: View>: View {
+  @Environment(\.journalStyle) private var journal
+  let tone: Color
   let title: String
   let content: Content
-  init(_ title: String = "", @ViewBuilder content: () -> Content) {
+  init(_ title: String = "", tone: Color = Paper.soft, @ViewBuilder content: () -> Content) {
+    self.tone = tone
     self.title = title
     self.content = content()
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      if !title.isEmpty { Text(title).font(.headline) }
+      if !title.isEmpty {
+        if journal,
+          let symbol = [
+            "离开工位": "figure.walk.departure", "回到工位": "figure.walk.arrival",
+            "信号阈值": "slider.horizontal.3", "在座校准": "scope", "当前屏幕": "display",
+            "多屏排列": "rectangle.3.group",
+            "屏幕事件": "sun.max", "设备与连接": "key", "信号源": "cable.connector", "外观": "paintpalette",
+            "iPhone 联动": "iphone", "后台运行": "power",
+          ][title]
+        {
+          Label(title, systemImage: symbol).font(.headline)
+        } else {
+          Text(title).font(.headline)
+        }
+      }
       content
     }.padding(.horizontal, 16).padding(.vertical, 13)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
-        Color(nsColor: .controlBackgroundColor).opacity(0.83),
+        journal ? tone : Color(nsColor: .controlBackgroundColor).opacity(0.83),
         in: RoundedRectangle(cornerRadius: 16)
       )
-      .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.06)))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(journal ? 0 : 0.06)))
   }
 }
 struct GeneralLabel: View {

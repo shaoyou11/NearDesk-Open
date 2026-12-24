@@ -34,6 +34,7 @@ func latestBackup() -> Snapshot? {
   return nil
 }
 struct Panel: View {
+  @Environment(\.journalStyle) private var journal
   @Environment(\.deskTheme) private var theme
   @Environment(\.colorScheme) private var scheme
   @ObservedObject var local = Remaps.shared
@@ -261,7 +262,7 @@ struct Panel: View {
         HStack(spacing: 10) { ForEach(0..<5, id: \.self) { tile($0) } }
         HStack(spacing: 10) { ForEach(5..<8, id: \.self) { tile($0) } }
       }.padding(14).background(
-        Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 22))
+        journal ? Paper.sky : Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 22))
       VStack(alignment: .leading, spacing: 14) {
         if snap != nil {
           HStack {
@@ -304,7 +305,7 @@ struct Panel: View {
           Text("按一下键盘唤醒蓝牙，或插入 USB 数据线修改板载设置。").foregroundStyle(.secondary)
         }
       }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(
-        Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18)
+        journal ? Paper.soft : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18)
       ).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.secondary.opacity(0.14)))
     }.disabled(busy || local.busy)
       .alert("将\(labels[selected])改为 \(proposed.label)？", isPresented: $confirm) {
@@ -360,7 +361,7 @@ struct Panel: View {
           }
         }.disabled(busy)
       }
-    }.padding(.horizontal, 24).padding(.vertical, 20).frame(width: 670, height: 590).onAppear {
+    }.padding(.horizontal, 24).padding(.vertical, 20).frame(width: 745, height: 658).onAppear {
       link.visible = true
       link.start()
       updateLink()

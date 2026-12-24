@@ -18,8 +18,9 @@ cat > "$a/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
-xcrun swiftc -O -whole-module-optimization Mac/Controls.swift Mac/ScreenNotice.swift Mac/Bark.swift Mac/WorkHours.swift Mac/Unlock.swift Mac/UnlockSettings.swift Mac/Serial.swift Mac/App.swift Mac/Presence.swift Mac/SignalTrace.swift Mac/Preferences.swift Mac/Settings.swift Mac/Display.swift Mac/Layout.swift Mac/Accessories/*.swift -o "$a/MacOS/NearDesk"
+xcrun swiftc -O -whole-module-optimization Link/Desk.swift Mac/Journal.swift Mac/Controls.swift Mac/ScreenNotice.swift Mac/Bark.swift Mac/WorkHours.swift Mac/Unlock.swift Mac/UnlockSettings.swift Mac/Serial.swift Mac/App.swift Mac/Presence.swift Mac/SignalTrace.swift Mac/Preferences.swift Mac/Settings.swift Mac/Display.swift Mac/Layout.swift Mac/Accessories/*.swift -o "$a/MacOS/NearDesk"
 mkdir -p "$a/Resources"
+xcrun actool Mac/Artwork.xcassets --platform macosx --minimum-deployment-target 15.0 --compile "$a/Resources"
 xcrun swift tools/icon.swift
 iconutil --convert icns private/NearDesk.iconset -o "$a/Resources/NearDesk.icns"
 codesign --force --options runtime -s "${NEARDESK_SIGN_ID:--}" "NearDesk.app"

@@ -19,7 +19,23 @@ func brighten() -> Bool {
   return IOPMAssertionDeclareUserActivity("NearDesk" as CFString, kIOPMUserActiveLocal, &id)
     == kIOReturnSuccess
 }
-@main final class MenuApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@main final class MenuApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+  private let attendance = NSMenuItem()
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    let journal = UserDefaults.standard.object(forKey:"journalStyle") as? Bool ?? true
+    state.isHidden = journal
+    if journal {
+      let host = NSHostingView(rootView:MenuOverview(p:prefs))
+      host.setFrameSize(host.fittingSize)
+      attendance.view = host
+      return
+    }
+    attendance.view = nil
+    let day = DeskDay(prefs.attendanceSnapshot())
+    let current = day.current.map { "连续在座 " + DeskDay.duration(day.end.timeIntervalSince($0)) + "  ·  " } ?? ""
+    attendance.title = current + "今日累计 " + DeskDay.duration(day.total)
+  }
+
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func windowWillClose(_ notification: Notification) { settings = nil }
   func applicationWillTerminate(_ note: Notification) {
@@ -73,6 +89,10 @@ func brighten() -> Bool {
     event.title = text
     prefs.log(text)
   }
+  @objc func showHistory() {
+    showSettings()
+    DispatchQueue.main.async { NotificationCenter.default.post(name:.deskHistory,object:nil) }
+  }
   @objc func showSettings() {
     if settings == nil {
       let v = NSHostingController(
@@ -91,7 +111,7 @@ func brighten() -> Bool {
       v.sizingOptions = []
       v.safeAreaRegions = []
       w.isReleasedWhenClosed = false
-      w.setContentSize(NSSize(width: 855, height: 590))
+      w.setContentSize(NSSize(width: 940, height: 658))
       w.center()
       w.setFrameAutosaveName("NearDeskSettings")
       settings = w
@@ -240,7 +260,8 @@ func brighten() -> Bool {
     nc.addObserver(
       self, selector: #selector(light), name: NSWorkspace.screensDidWakeNotification, object: nil)
     let menu = NSMenu()
-    for row in [state, detail, event, NSMenuItem.separator(), toggle, pair] { menu.addItem(row) }
+    menu.delegate = self
+    for row in [state, attendance, detail, event, NSMenuItem.separator(), toggle, pair] { menu.addItem(row) }
     state.title = "NearDesk · 等待连接"
     detail.title = "USB · 离线"
     event.title = "NearDesk 已启动"
@@ -252,6 +273,7 @@ func brighten() -> Bool {
     pair.target = self
     pair.action = #selector(enroll)
     pair.isHidden = true
+    menu.addItem(withTitle:"运行记录…",action:#selector(showHistory),keyEquivalent:"").target = self
     let prefsItem = menu.addItem(
       withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",")
     prefsItem.target = self
