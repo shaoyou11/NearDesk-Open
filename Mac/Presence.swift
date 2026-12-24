@@ -14,6 +14,13 @@ struct Detector {
   var displayHits = [Double]()
   var earlyRequest: Double?
   var status = "等待 C3"
+
+  func canSleepAfterLock(_ o: Options, elapsed: Double, idle: Double) -> Bool {
+    o.enabled && o.lock && o.sleepsOnDeparture && away && !home && earlyRequest == nil
+      && near.isEmpty && displayHits.isEmpty && elapsed >= 0 && elapsed < 3
+      && idle > elapsed && idle >= Double(o.idle)
+  }
+
   mutating func step(
     _ line: String, now: Double, idle: Double, locked: Bool, options o: Options = Options()
   ) -> Action {
@@ -112,13 +119,13 @@ struct Detector {
       var deadline = grace ? nearbyDeadline : normalDeadline
       // Require a real near-to-weak transition followed by radio silence.
       // Preserve longer user delays, nearby grace and the keyboard idle gate.
-      if !grace, o.delay <= 20, a[3] >= 6000, let first = departureSamples.first,
+      if !grace, o.delay <= 20, a[3] >= o.lossSeconds * 1000, let first = departureSamples.first,
         let last = departureSamples.last, first.level >= o.near,
         last.level <= first.level - 10, last.time - first.time >= 4,
         departureSamples.suffix(3).count == 3,
         departureSamples.suffix(3).allSatisfy({ $0.level < o.far })
       {
-        deadline = min(deadline, max(first.time + 12, last.time + 6))
+        deadline = min(deadline, max(first.time + 12, last.time + Double(o.lossSeconds)))
       }
       if now >= deadline && idle() >= Double(o.idle) {
         departureSamples.removeAll()

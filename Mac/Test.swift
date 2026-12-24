@@ -141,10 +141,11 @@ import Foundation
         precondition(result == (t == deadline ? .lock : .none))
       }
     }
-    for scenario in ["leave", "idle", "radio", "return", "long", "flat"] {
+    for scenario in ["leave", "legacy", "idle", "radio", "return", "long", "flat", "grace"] {
       var departing = Detector()
       var options = Options()
-      options.nearbySeconds = 0
+      options.nearbySeconds = scenario == "grace" ? 180 : 0
+      if scenario == "legacy" { options.lossConfirmation = 6 }
       if scenario == "long" { options.delay = 45 }
       departing.home = true
       for t in 0...15 {
@@ -155,9 +156,26 @@ import Foundation
           [2, 1, level, returns ? 0 : max(0,t-7)*1000, scenario == "radio" && t >= 12 ? 12000 : 0,
            returns ? t : min(t,7)], now: Double(t), idle: scenario == "idle" ? 1 : 60,
           locked: false, options: options)
-        precondition(result == (scenario == "leave" && t == 13 ? .lock : .none))
+        // At t=14 the third most recent nearby packet ages out of the 8 s window.
+        let deadline = ["leave": 12, "legacy": 13, "grace": 14][scenario]
+        precondition(result == (t == deadline ? .lock : .none))
       }
     }
+    var sleep = Detector()
+    sleep.away = true
+    var policy = Options()
+    func maySleep(_ elapsed: Double = 1, _ idle: Double = 60) -> Bool {
+      sleep.canSleepAfterLock(policy, elapsed: elapsed, idle: idle)
+    }
+    precondition(maySleep() && !maySleep(1, 0.5) && !maySleep(4))
+    policy.sleepAfterLock = false
+    precondition(!maySleep())
+    policy.sleepAfterLock = true
+    sleep.earlyRequest = 1
+    precondition(!maySleep())
+    sleep.earlyRequest = nil
+    sleep.near = [1]
+    precondition(!maySleep())
     var missing = Detector()
     missing.home = true
     for t in 1...20 {

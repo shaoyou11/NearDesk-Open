@@ -280,8 +280,20 @@ struct SettingsView: View {
       ) { $0 == 0 ? "关闭" : "\($0 / 60) 分钟" }
       Text(
         p.options.nearby > p.options.delay
-          ? "持续收到附近弱信号时延后锁屏。信号消失按离开延迟处理，仍需键鼠空闲。" : "宽限未启用。持续弱信号和信号消失均使用离开延迟。"
+          ? "持续收到附近弱信号时延后锁屏。" : "短暂离座宽限已关闭。"
       ).font(.callout).foregroundStyle(.secondary)
+      Divider()
+      DeskChoices(
+        title: "弱信号消失确认", icon: "antenna.radiowaves.left.and.right.slash", values: [3, 6],
+        selection: Binding(get: { p.options.lossSeconds }, set: { p.options.lossConfirmation = $0 })
+      ) { "\($0) 秒" }.disabled(!p.options.lock || p.options.delay > 20)
+      Text(p.options.delay > 20
+        ? "离开延迟超过 20 秒，按原延迟锁屏。"
+        : "仅在信号持续减弱后消失时加速，仍需满足键鼠空闲和短暂离座设置。")
+        .font(.callout).foregroundStyle(.secondary)
+      Toggle("自动锁定后熄屏", isOn: Binding(
+        get: { p.options.sleepsOnDeparture }, set: { p.options.sleepAfterLock = $0 }
+      )).disabled(!p.options.lock)
     }
     DeskCard("回到工位", tone: Paper.lime) {
       HStack(spacing: 36) {

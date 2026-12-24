@@ -6,6 +6,10 @@ struct Options: Codable, Equatable {
   var lock = true, wake = true, enabled = true
   var delay = 20, idle = 15, near = -68, far = -79, hits = 3
   var symbol = "自动"
+  var lossConfirmation: Int?
+  var sleepAfterLock: Bool?
+  var lossSeconds: Int { lossConfirmation == 6 ? 6 : 3 }
+  var sleepsOnDeparture: Bool { sleepAfterLock ?? true }
   var nearbySeconds: Int?
   var nearby: Int { nearbySeconds ?? 180 }
   var wakeRSSI: Int?

@@ -201,14 +201,20 @@ func brighten() -> Bool {
   func testDisplay() {
     prefs.testing = true
     report("开始息屏测试")
-    let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-    task.arguments = ["displaysleepnow"]
-    do { try task.run() } catch {
+    guard requestDisplaySleep() else {
       report("息屏请求失败")
       prefs.testing = false
       return
     }
+    runWakeTest()
+  }
+  func requestDisplaySleep() -> Bool {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    task.arguments = ["displaysleepnow"]
+    do { try task.run(); return true } catch { return false }
+  }
+  func runWakeTest() {
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [self] in
       guard screenSleeping else {
         report("测试中止 · 未息屏或已提前唤醒")
@@ -239,6 +245,10 @@ func brighten() -> Bool {
     prefs.changed = { [weak self] old in
       guard let self else { return }
       let o = self.prefs.options
+      var departureOnly = old
+      departureOnly.lossConfirmation = o.lossConfirmation
+      departureOnly.sleepAfterLock = o.sleepAfterLock
+      if departureOnly == o { return }
       var displayOnly = old
       displayOnly.wakeRSSI = o.wakeRSSI
       displayOnly.wakeCount = o.wakeCount
@@ -510,6 +520,9 @@ func brighten() -> Bool {
       access.cancel()
       let token = access.generation
       let allowed = access.ready && prefs.options.wake && !prefs.testing
+      let requestedAt = ProcessInfo.processInfo.systemUptime
+      let wakeAtLock = wakeID
+      let sleepRequested = prefs.options.sleepsOnDeparture && !prefs.testing
       let initiated = !locked() && lockMac()
       report(initiated ? "已请求锁屏" : "未发起自动锁屏")
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
@@ -521,6 +534,14 @@ func brighten() -> Bool {
           self.access.gate.confirm(initiated: initiated, locked: success, enabled: true)
         }
         self.report(success ? "已确认系统锁屏" : "未确认锁屏，请手动锁屏")
+        // Only this automatic lock may turn off the display. Never delay or reset the return gate.
+        guard initiated, success, sleepRequested, self.active, !self.prefs.testing,
+          self.access.generation == token, self.wakeID == wakeAtLock, !self.screenSleeping,
+          self.detector.canSleepAfterLock(self.prefs.options,
+            elapsed: ProcessInfo.processInfo.systemUptime - requestedAt, idle: self.idleTime()),
+          locked()
+        else { return }
+        self.prefs.log(self.requestDisplaySleep() ? "离开锁定后已请求熄屏" : "熄屏请求失败")
       }
     }
   }
