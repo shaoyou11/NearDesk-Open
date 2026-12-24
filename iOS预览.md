@@ -12,9 +12,14 @@ iPhone 1.3（41）起，两套主题都可从「动态 → 工位报告」查看
 
 ## 工位首页
 
-| 离座后的首页 | 点按 Mac 图标 | 每日累计 |
-| --- | --- | --- |
-| ![当日累计与上段信号](docs/images/away.png) | ![Mac 系统快照](docs/images/machine.png) | ![按日统计工位动态](docs/images/events.png) |
+![离座后的首页、点按 Mac 图标、每日累计](docs/images/ios-status.png)
+
+<details>
+<summary>逐张查看原图</summary>
+
+[离座后的首页](docs/images/away.png) · [点按 Mac 图标](docs/images/machine.png) · [每日累计](docs/images/events.png)
+
+</details>
 
 *以上为 iPhone 18 Pro Max 模拟器截图，使用示例数据。*
 

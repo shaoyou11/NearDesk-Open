@@ -63,17 +63,22 @@ Mac 联动版在「通用 → iPhone 联动」显示办公入口状态和最近�
 
 ## 在 iPhone 上查看与操作
 
-| 工位 | 设备 | 动态 | 锁定确认 |
-| :---: | :---: | :---: | :---: |
-| ![今日工位、蓝牙信号和最近动态](docs/images/desk.png) | ![设备与外设电量](docs/images/device.png) | ![完整的已同步动态](docs/images/events.png) | ![远程锁定前的底部确认面板](docs/images/lock.png) |
+![工位、设备、动态、锁定确认](docs/images/ios-overview.png)
 
-| 今日工位 | 全部时段 | 蓝牙信号 |
-| :---: | :---: | :---: |
-| ![最近三个时段](docs/images/desk-day.png) | ![按开始时间分组](docs/images/desk-segments.png) | ![阈值与采样分布](docs/images/signal-detail.png) |
+![今日工位、全部时段、蓝牙信号](docs/images/ios-details.png)
 
-| 工位日报 | 工位周报 | 分享预览 | 经典卡片 |
-| :---: | :---: | :---: | :---: |
-| ![日报](docs/images/report-day.png) | ![周报](docs/images/report-week.png) | ![分享预览](docs/images/report-share.png) | ![经典卡片周报](docs/images/report-classic.png) |
+![工位日报、工位周报、分享预览、经典卡片](docs/images/ios-reports.png)
+
+<details>
+<summary>逐张查看原图</summary>
+
+[工位](docs/images/desk.png) · [设备](docs/images/device.png) · [动态](docs/images/events.png) · [锁定确认](docs/images/lock.png)
+
+[今日工位](docs/images/desk-day.png) · [全部时段](docs/images/desk-segments.png) · [蓝牙信号](docs/images/signal-detail.png)
+
+[工位日报](docs/images/report-day.png) · [工位周报](docs/images/report-week.png) · [分享预览](docs/images/report-share.png) · [经典卡片](docs/images/report-classic.png)
+
+</details>
 
 在「动态 → 工位报告」查看当天或历史日报、周报。左右滑动概览卡切换日期或周次，点按周报柱形查看对应日报。可分享报告图片或保存到相册。
 
