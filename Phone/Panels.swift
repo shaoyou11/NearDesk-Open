@@ -97,6 +97,7 @@ extension Connected {
       preference(.live, active ? "已开启" : "已关闭")
       preference(.notices, noticeMode)
       preference(.appearance, "彩色手账")
+      syncTransport
       Button { m.send(.check, to: d.id) } label: {
         SettingLink(icon: "arrow.left.arrow.right", hue: .sky, name: "检查双向连接",
                     value: checkingConnection ? "检查中…" : "检测")
@@ -110,6 +111,35 @@ extension Connected {
         .onChange(of: tab) { if tab != 3 { settingsRoute = nil } }
     }
     .sensoryFeedback(.selection, trigger: settingsRoute) { _, next in haptics && next != nil }
+  }
+  private var syncTransport: some View {
+    let dates = m.channelDates(for: d.id)
+    return DisclosureGroup {
+      VStack(spacing: 10) {
+        syncDate("局域网快照", dates.local)
+        syncDate("iCloud 快照", dates.cloud)
+        Button { refresh() } label: {
+          Label("刷新状态", systemImage: "arrow.clockwise")
+            .labelStyle(.titleAndIcon).frame(maxWidth: .infinity, minHeight: 36)
+            .background((classic ? tint.opacity(0.1) : Journal.mint), in: Capsule())
+        }.buttonStyle(.plain).foregroundStyle(classic ? tint : Journal.ink)
+      }.padding(.vertical, 10)
+    } label: {
+      HStack {
+        Label("同步方式", systemImage: "arrow.triangle.2.circlepath")
+        Spacer(minLength: 6)
+        Text(m.transport(for: d)).font(.footnote.weight(.medium))
+          .foregroundStyle(d.recent ? Color.secondary : .orange)
+      }.frame(minHeight: classic ? 52 : 60)
+    }.tint(classic ? tint : SettingHue.deep).modifier(SyncRowStyle(classic: classic))
+  }
+  private func syncDate(_ name: String, _ stamp: Date?) -> some View {
+    HStack {
+      Text(name)
+      Spacer()
+      Text(stamp.map { china($0, "MM-dd HH:mm:ss") } ?? "暂无")
+        .foregroundStyle(.secondary).monospacedDigit()
+    }.font(.footnote)
   }
   private var checkingConnection: Bool {
     if case .check? = m.pending?.kind { return true }
@@ -414,6 +444,13 @@ private struct SettingBanner: View {
     }.padding(20).frame(minHeight: 164)
       .background(hue == .green ? Color(red: 0.77, green: 0.94, blue: 0.66) : hue.fill, in: RoundedRectangle(cornerRadius: 28))
       .foregroundStyle(SettingHue.deep)
+  }
+}
+private struct SyncRowStyle: ViewModifier {
+  let classic: Bool
+  @ViewBuilder func body(content: Content) -> some View {
+    if classic { content }
+    else { content.font(.subheadline).foregroundStyle(SettingHue.ink).settingRow(.sky) }
   }
 }
 private struct SettingLink: View {
@@ -1060,6 +1097,8 @@ extension Connected {
         Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "hand.tap") }
       }.slab()
       VStack(spacing: 0) {
+        syncTransport
+        Divider().padding(.leading, 31)
         Button { m.send(.check, to: d.id) } label: {
           HStack {
             Label("检查双向连接", systemImage: "arrow.left.arrow.right")

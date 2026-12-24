@@ -83,7 +83,18 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     }
     return d
   }
-  private var nearby = [UUID: Desk]()
+  private var nearby = [UUID: (desk: Desk, key: Data)]()
+  private var cloudDates = [UUID: Date]()
+  private var lastCloudRead = Date.distantPast
+
+  func transport(for d: Desk) -> String {
+    let viaLAN = nearby[d.id]?.desk.stamp == d.stamp
+    let name = viaLAN ? "局域网直连" : "iCloud"
+    return d.recent ? name : "待同步 · 上次" + name
+  }
+  func channelDates(for id: UUID) -> (local: Date?, cloud: Date?) {
+    (nearby[id]?.desk.stamp, cloudDates[id])
+  }
   private var lastPoll = Date.distantPast
   private var cloudPoll = Date.distantPast
   private var lastQuery: SnapshotQuery?
@@ -115,13 +126,17 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     guard let key: Data = Sync.read(slot), key.count == 32 else { return false }
     DeskChannel(secret: key).fetch(.init(query: query, command: command)) { [weak self] d in
       guard let self, let active: Data = Sync.read(slot), active == key,
-            d.stamp > (self.nearby[d.id]?.stamp ?? .distantPast) else { return }
-      self.nearby[d.id] = d
+            d.stamp > (self.nearby[d.id]?.desk.stamp ?? .distantPast) else { return }
+      self.nearby[d.id] = (d, key)
       self.read()
     }
     return true
   }
   func poll(force: Bool = false) {
+    if force || (desk?.recent != true && lastCloudRead.timeIntervalSinceNow <= -60) {
+      lastCloudRead = Date()
+      Sync.cloud.synchronize()
+    }
     read()
     guard let d = desk, d.readOnly == false else { return }
     let interval: TimeInterval = pending == nil ? 30 : 4
@@ -134,15 +149,20 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     }
   }
   func refresh() {
-    Sync.cloud.synchronize()
     poll(force: true)
   }
   func read() {
     let fresh = Sync.cloud.dictionaryRepresentation.keys.filter { $0.hasPrefix("desk.") }.compactMap
     { key -> Desk? in
       guard let d: Desk = Sync.read(key), key == "desk." + d.id.uuidString else { return nil }
-      if let local = nearby[d.id], local.stamp > d.stamp,
-        Sync.cloud.data(forKey: DeskChannel.slot(d.id)) != nil { return local }
+      cloudDates[d.id] = d.stamp
+      if let local = nearby[d.id] {
+        if let current: Data = Sync.read(DeskChannel.slot(d.id)), current == local.key {
+          if local.desk.stamp >= d.stamp { return local.desk }
+        } else {
+          nearby.removeValue(forKey: d.id)
+        }
+      }
       return d
     }.sorted { $0.id.uuidString < $1.id.uuidString }
     for d in fresh {
