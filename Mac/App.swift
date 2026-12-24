@@ -29,6 +29,9 @@ func brighten() -> Bool {
       quickPanel.performClose(nil)
       return
     }
+    #if DESK_LINK
+      MacRelay.shared.resumeSync()
+    #endif
     if UserDefaults.standard.object(forKey: "journalStyle") as? Bool == false {
       classicMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 3), in: button)
       return

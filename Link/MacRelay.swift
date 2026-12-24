@@ -183,15 +183,59 @@
       }
       desk.readOnly = false
       app.screenSleeping = CGDisplayIsAsleep(CGMainDisplayID()) != 0
-      Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak app] _ in
+      let timer = Timer(timeInterval: 1, repeats: true) { [weak app] _ in
         if let app { self.tick(app) }
       }
+      RunLoop.main.add(timer, forMode: .common)
+      for event in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: event, object: nil, queue: .main) {
+          [weak self] _ in self?.resumeSync()
+        }
+      }
+      NotificationCenter.default.addObserver(
+        forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.resumeSync() }
+      path.pathUpdateHandler = { [weak self] update in
+        guard let self else { return }
+        let wasOnline = self.online
+        self.online = update.status == .satisfied
+        if self.online && !wasOnline { self.resumeSync() }
+      }
+      path.start(queue: .main)
       NotificationCenter.default.addObserver(
         forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil,
         queue: .main
-      ) { [weak app] _ in
-        if let app { self.tick(app) }
+      ) { [weak app] note in
+        guard let app, self.defaults.bool(forKey: "phoneLink") else { return }
+        let keys = note.userInfo?[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] ?? []
+        if keys.contains(self.cmd) || keys.contains(SnapshotQuery.key(self.desk.id)) {
+          self.forceSync = true
+        }
+        self.tick(app)
       }
+    }
+
+    private let path = NWPathMonitor()
+    private var online = true
+    private var lastPull = Date.distantPast
+    private var seenCommand: UUID?
+    private var seenQuery: UUID?
+    private var lastCloudRequest: Date?
+    private var delay: Int?
+    func resumeSync() {
+      guard defaults.bool(forKey: "phoneLink"), online,
+        lastPull.timeIntervalSinceNow < -15 else { return }
+      lastPull = Date()
+      Sync.cloud.synchronize()
+      forceSync = true
+    }
+    private func observeRequest(_ sent: Date) {
+      guard sent > (lastCloudRequest ?? .distantPast), sent <= Date().addingTimeInterval(5) else { return }
+      lastCloudRequest = sent
+      guard sent > (since ?? Date()) else { return }
+      delay = max(0, Int(-sent.timeIntervalSinceNow))
+      lastPhone = Date()
+      route = "iCloud"
     }
     private func execute(_ r: Request, _ app: MenuApp) {
       previous = r.date
@@ -315,11 +359,15 @@
     private var activeConnections = 0
     var canSync: Bool { manual.timeIntervalSinceNow < -15 }
     func requestSync() {
-      guard canSync else { return }
+      guard canSync, online else { return }
       manual = Date()
+      lastPull = manual
+      Sync.cloud.synchronize()
       forceSync = true
     }
     var networkStatus: String {
+      if !online { return "网络不可用" }
+      if route == "iCloud", let delay, delay > 60 { return "上次请求延迟 " + String(delay) + " 秒" }
       if forceSync { return "正在提交…" }
       if let lastPhone, lastPhone.timeIntervalSinceNow > -70 { return route + " · 收到请求" }
       if listener?.state == .ready { return "局域网就绪 · 等待手机" }
@@ -333,7 +381,7 @@
         f.dateFormat = "MM-dd HH:mm:ss"
         return f.string(from: date)
       }
-      return (queued ? "已提交本机 iCloud " : "等待 iCloud ") + label(published)
+      return (queued ? "本机快照 " : "待提交快照 ") + label(published)
         + "   ·   最近手机请求 " + label(lastPhone)
     }
 
@@ -391,6 +439,11 @@
           listenerKey = nil
           retryAt = .distantPast
           lastPhone = nil
+          lastCloudRequest = nil
+          delay = nil
+          seenCommand = nil
+          seenQuery = nil
+          route = ""
           published = .distantPast
           Sync.cloud.removeObject(forKey: DeskChannel.slot(desk.id))
           since = nil
@@ -410,6 +463,7 @@
       let first = since == nil
       if first {
         since = Date()
+        lastPull = Date()
         Sync.cloud.synchronize()
         let cached: Desk? = Sync.read(key)
         if let cached, cached.id == desk.id {
@@ -443,7 +497,18 @@
       }
       startLocal(app)
       if desk.secure != locked() && waiting == nil { rotate() }
-      if waiting == nil, let r: Request = local?.command ?? Sync.read(cmd),
+      // Pull the local iCloud cache even during a 30-minute resting snapshot interval.
+      // A delayed request can refresh status but never extend a command's lifetime.
+      if online && lastPull.timeIntervalSinceNow <= -60 {
+        lastPull = Date()
+        Sync.cloud.synchronize()
+      }
+      let cloudCommand: Request? = Sync.read(cmd)
+      if let r = cloudCommand, r.id != seenCommand, r.target == desk.id {
+        seenCommand = r.id
+        observeRequest(r.date)
+      }
+      if waiting == nil, let r: Request = local?.command ?? cloudCommand,
         r.accepted(by: desk.id, since: since ?? Date(), previous: previous),
         defaults.string(forKey: "linkLast") != r.id.uuidString
       {
@@ -543,6 +608,10 @@
         && (-110 ... -1).contains(sample[2])
       let now = Date()
       let query: SnapshotQuery? = Sync.read(SnapshotQuery.key(desk.id))
+      if let query, query.target == desk.id, query.id != seenQuery {
+        seenQuery = query.id
+        observeRequest(query.date)
+      }
       if let reply = schedule.accept(query, for: desk.id, at: now) {
         lastPhone = Date()
         route = "iCloud"

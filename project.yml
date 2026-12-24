@@ -55,7 +55,7 @@ targets:
       base:
         PRODUCT_NAME: NearDesk
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: 1.8.1
+        MARKETING_VERSION: 1.8.2
         INFOPLIST_FILE: MacInfo.plist
         PRODUCT_BUNDLE_IDENTIFIER: local.example.NearDesk
         INFOPLIST_KEY_LSUIElement: YES
