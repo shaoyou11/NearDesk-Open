@@ -1,6 +1,8 @@
 #if os(macOS)
   import SwiftUI
   import IOKit
+  import Network
+  import CryptoKit
 
   struct PhoneToggle: View {
     @AppStorage("phoneLink") var active = false
@@ -13,6 +15,20 @@
         GeneralLabel(icon: "iphone", title: "远程锁屏与设置")
       }
       if active {
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+          let relay = MacRelay.shared
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              GeneralLabel(icon: "arrow.triangle.2.circlepath", title: "同步状态")
+              Spacer()
+              Text(relay.networkStatus).foregroundStyle(.secondary)
+              Button("立即同步") { relay.requestSync() }.disabled(!relay.canSync)
+            }
+            Text(relay.statusText).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+              .padding(.leading, 27)
+          }
+        }
+
         HStack {
           GeneralLabel(icon: "faceid", title: "Face ID 远程解锁")
           Spacer()
@@ -287,10 +303,96 @@
       case .check: break
       }
     }
-    private func tick(_ app: MenuApp) {
+    private var listener: NWListener?
+    private var listenerKey: Data?
+    private var retryAt = Date.distantPast
+    private var lastPhone: Date?
+    private var route = ""
+    private var published = Date.distantPast
+    private var manual = Date.distantPast
+    private var forceSync = false
+    private var queued = false
+    private var activeConnections = 0
+    var canSync: Bool { manual.timeIntervalSinceNow < -15 }
+    func requestSync() {
+      guard canSync else { return }
+      manual = Date()
+      forceSync = true
+    }
+    var networkStatus: String {
+      if forceSync { return "正在提交…" }
+      if let lastPhone, lastPhone.timeIntervalSinceNow > -70 { return route + " · 收到请求" }
+      if listener?.state == .ready { return "局域网就绪 · 等待手机" }
+      return "iCloud · 等待手机"
+    }
+    var statusText: String {
+      func label(_ date: Date?) -> String {
+        guard let date, date != .distantPast else { return "暂无" }
+        let f = DateFormatter()
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "MM-dd HH:mm:ss"
+        return f.string(from: date)
+      }
+      return (queued ? "已提交本机 iCloud " : "等待 iCloud ") + label(published)
+        + "   ·   最近手机请求 " + label(lastPhone)
+    }
+
+    private func startLocal(_ app: MenuApp) {
+      let slot = DeskChannel.slot(desk.id)
+      let saved: Data? = Sync.read(slot)
+      if listener != nil, listenerKey == saved { return }
+      listener?.cancel()
+      listener = nil
+      guard Date() >= retryAt else { return }
+      retryAt = Date().addingTimeInterval(60)
+      let secret: Data
+      if let saved, saved.count == 32 { secret = saved }
+      else {
+        secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        Sync.put(secret, slot)
+      }
+      let channel = DeskChannel(secret: secret)
+      guard let service = try? NWListener(using: .tcp) else { return }
+      listenerKey = secret
+      listener = service
+      service.service = .init(name: channel.name, type: DeskChannel.type)
+      service.stateUpdateHandler = { [weak self, weak service] state in
+        guard let self, self.listener === service else { return }
+        if case .failed = state { service?.cancel(); self.listener = nil }
+      }
+      service.newConnectionHandler = { [weak self, weak service, weak app] c in
+        guard let self, self.activeConnections < 8 else { c.cancel(); return }
+        self.activeConnections += 1
+        c.stateUpdateHandler = { [weak self] state in
+          if case .cancelled = state { self?.activeConnections -= 1 }
+        }
+        c.start(queue: .main)
+        channel.receive(c, context: "request") { [weak self, weak service, weak app] (packet: DeskChannel.Packet) in
+          guard let self, let app, let service, self.listener === service,
+            self.defaults.bool(forKey: "phoneLink"), let current: Data = Sync.read(slot), current == secret,
+            packet.query.valid(for: self.desk.id, at: Date()) else { c.cancel(); return }
+          self.lastPhone = Date()
+          self.route = "局域网"
+          self.tick(app, local: packet)
+          var snapshot = self.desk
+          snapshot.refreshReceipt = packet.query.id
+          channel.send(snapshot, over: c, context: packet.query.id.uuidString, finish: true)
+        }
+      }
+      service.start(queue: .main)
+    }
+    private func tick(_ app: MenuApp, local: DeskChannel.Packet? = nil) {
+
       guard defaults.bool(forKey: "phoneLink") else {
         if since != nil {
           rotate()
+          listener?.cancel()
+          listener = nil
+          listenerKey = nil
+          retryAt = .distantPast
+          lastPhone = nil
+          published = .distantPast
+          Sync.cloud.removeObject(forKey: DeskChannel.slot(desk.id))
           since = nil
           waiting = nil
           Sync.cloud.removeObject(forKey: key)
@@ -339,12 +441,15 @@
         }
         desk.events = Array((prior + older).prefix(400))
       }
+      startLocal(app)
       if desk.secure != locked() && waiting == nil { rotate() }
-      if waiting == nil, let r: Request = Sync.read(cmd),
+      if waiting == nil, let r: Request = local?.command ?? Sync.read(cmd),
         r.accepted(by: desk.id, since: since ?? Date(), previous: previous),
         defaults.string(forKey: "linkLast") != r.id.uuidString
       {
         defaults.set(r.id.uuidString, forKey: "linkLast")
+        lastPhone = Date()
+        route = local?.command == nil ? "iCloud" : "局域网"
         execute(r, app)
       }
       let p = app.prefs
@@ -439,6 +544,8 @@
       let now = Date()
       let query: SnapshotQuery? = Sync.read(SnapshotQuery.key(desk.id))
       if let reply = schedule.accept(query, for: desk.id, at: now) {
+        lastPhone = Date()
+        route = "iCloud"
         desk.refreshReceipt = reply
         dirty = true
       }
@@ -449,8 +556,8 @@
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
           || desk.firmware != p.firmware
-      guard SnapshotSchedule.due(after: desk.stamp, at: now, resting: resting, changed: changed)
-      else { return }
+      let publish = forceSync || SnapshotSchedule.due(after: published, at: now, resting: resting, changed: changed)
+      guard publish || local != nil else { return }
       desk.restingSync = resting
       desk.vitals = latestVitals
       desk.rules = rules
@@ -483,8 +590,11 @@
       desk.delay = p.options.delay
       desk.idle = p.options.idle
       desk.stamp = Date()
+      guard publish else { return }
+      forceSync = false
+      published = desk.stamp
       Sync.put(desk, key)
-      if changed { Sync.cloud.synchronize() }
+      queued = Sync.cloud.synchronize()
       defaults.set(desk.stamp.timeIntervalSince1970, forKey: "linkStamp")
       defaults.set(desk.events.count, forKey: "linkCount")
       defaults.set(AXIsProcessTrusted(), forKey: "linkAX")

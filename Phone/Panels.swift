@@ -100,7 +100,7 @@ extension Connected {
       Button { m.send(.check, to: d.id) } label: {
         SettingLink(icon: "arrow.left.arrow.right", hue: .sky, name: "检查双向连接",
                     value: checkingConnection ? "检查中…" : "检测")
-      }.buttonStyle(Press()).disabled(blocked)
+      }.buttonStyle(Press()).disabled(m.authenticating || d.readOnly != false || m.pending != nil)
       preference(.about, phoneVersion)
     }.sheet(item: $settingsRoute, onDismiss: { securityEditor = nil }) { route in
       settingDetail(route)
@@ -820,9 +820,7 @@ private struct DeviceJournal<Wake: View>: View {
         }.padding(20)
       }
     }.navigationTitle("显示器")
-      .alert("NearDesk", isPresented: Binding(get: { !m.result.isEmpty }, set: { _ in m.result = "" })) {
-        Button("好") {}
-      } message: { Text(m.result) }
+      .modifier(DeskFeedback(m: m))
 
   }
 }
@@ -1072,7 +1070,7 @@ extension Connected {
               Image(systemName: "arrow.up.right.circle").foregroundStyle(tint)
             }
           }.frame(minHeight: 52).contentShape(Rectangle())
-        }.buttonStyle(Press()).disabled(blocked)
+        }.buttonStyle(Press()).disabled(m.authenticating || d.readOnly != false || m.pending != nil)
         Divider().padding(.leading, 31)
         ClassicAboutNearDesk(desk: d)
       }.font(.subheadline).padding(.horizontal, 16).slab(0)

@@ -83,30 +83,66 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     }
     return d
   }
+  private var nearby = [UUID: Desk]()
+  private var lastPoll = Date.distantPast
+  private var cloudPoll = Date.distantPast
   private var lastQuery: SnapshotQuery?
   @discardableResult
   func requestSnapshot(for id: UUID) -> SnapshotQuery? {
-    refresh()
     guard let current = desk, current.id == id, current.readOnly == false else { return nil }
     let now = Date()
     if let lastQuery, lastQuery.valid(for: id, at: now),
-       now.timeIntervalSince(lastQuery.date) < 15 {
-      return lastQuery.answered(by: current) ? nil : lastQuery
+       now.timeIntervalSince(lastQuery.date) < 15, !lastQuery.answered(by: current) {
+      direct(lastQuery)
+      return lastQuery
     }
     let query = SnapshotQuery(target: id, date: now)
     lastQuery = query
-    Sync.put(query, SnapshotQuery.key(id))
-    Sync.cloud.synchronize()
+    let available = direct(query)
+    Task {
+      if available { try? await Task.sleep(for: .seconds(3)) }
+      guard lastQuery == query, let current = desk, current.id == id, !query.answered(by: current),
+        Date().timeIntervalSince(cloudPoll) >= 15 else { return }
+      cloudPoll = Date()
+      Sync.put(query, SnapshotQuery.key(id))
+      Sync.cloud.synchronize()
+    }
     return query
+  }
+  @discardableResult
+  private func direct(_ query: SnapshotQuery, command: Request? = nil) -> Bool {
+    let slot = DeskChannel.slot(query.target)
+    guard let key: Data = Sync.read(slot), key.count == 32 else { return false }
+    DeskChannel(secret: key).fetch(.init(query: query, command: command)) { [weak self] d in
+      guard let self, let active: Data = Sync.read(slot), active == key,
+            d.stamp > (self.nearby[d.id]?.stamp ?? .distantPast) else { return }
+      self.nearby[d.id] = d
+      self.read()
+    }
+    return true
+  }
+  func poll(force: Bool = false) {
+    read()
+    guard let d = desk, d.readOnly == false else { return }
+    let interval: TimeInterval = pending == nil ? 30 : 4
+    guard force || Date().timeIntervalSince(lastPoll) >= interval else { return }
+    lastPoll = Date()
+    if !d.recent && Date().timeIntervalSince(cloudPoll) >= 180 {
+      requestSnapshot(for: d.id)
+    } else {
+      direct(SnapshotQuery(target: d.id))
+    }
   }
   func refresh() {
     Sync.cloud.synchronize()
-    read()
+    poll(force: true)
   }
   func read() {
     let fresh = Sync.cloud.dictionaryRepresentation.keys.filter { $0.hasPrefix("desk.") }.compactMap
     { key -> Desk? in
       guard let d: Desk = Sync.read(key), key == "desk." + d.id.uuidString else { return nil }
+      if let local = nearby[d.id], local.stamp > d.stamp,
+        Sync.cloud.data(forKey: DeskChannel.slot(d.id)) != nil { return local }
       return d
     }.sorted { $0.id.uuidString < $1.id.uuidString }
     for d in fresh {
@@ -147,7 +183,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
       }
     }
     if let r = pending, !r.valid {
-      finish("未收到确认，请检查 Mac 状态")
+      finish("未收到 Mac 回执，操作结果未知。请刷新状态后再检查，避免重复操作。")
     }
     if needsCheck, let desk, desk.readOnly == false, desk.recent, pending == nil, devices.count == 1
     {
@@ -157,7 +193,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   }
   func send(_ action: Request.Kind, to id: UUID) {
     guard let desk, desk.readOnly == false, id == desk.id, pending == nil else { return }
-    guard desk.recent else {
+    guard desk.recent || action.isConnectionTest else {
       result = "快照已过期，请等待同步"
       return
     }
@@ -206,8 +242,13 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     receipt = nil
     pending = r
     UserDefaults.standard.set(try? JSONEncoder().encode(r), forKey: "inFlight")
-    Sync.put(r, "cmd." + id.uuidString)
-    Sync.cloud.synchronize()
+    let sent = direct(SnapshotQuery(target: id), command: r)
+    Task {
+      if sent { try? await Task.sleep(for: .seconds(2)) }
+      guard pending?.id == r.id, r.valid, desk?.id == id else { return }
+      Sync.put(r, "cmd." + id.uuidString)
+      Sync.cloud.synchronize()
+    }
   }
   func notifications(_ on: Bool) async {
     syncing = true
@@ -230,5 +271,13 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
       UserDefaults.standard.set(on, forKey: "notices")
       if on { Notices.show("测试通知 · " + china(Date(), "M月d日 HH:mm:ss")) }
     } catch { result = "无法更新通知设置，请检查网络和权限" }
+  }
+}
+
+
+private extension Request.Kind {
+  var isConnectionTest: Bool {
+    if case .check = self { return true }
+    return false
   }
 }

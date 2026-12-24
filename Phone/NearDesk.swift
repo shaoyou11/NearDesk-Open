@@ -41,7 +41,7 @@ struct Dashboard: View {
         for: NSUbiquitousKeyValueStore.didChangeExternallyNotification)
     ) { _ in m.read() }
     .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
-      if scene == .active { m.read() }
+      if scene == .active { m.poll() }
     }
     .onChange(of: m.devices.map(\.stamp), initial: true) { _, _ in live.update(m.devices, m.pending)
     }
@@ -60,13 +60,7 @@ struct Dashboard: View {
         target = id
       }
     }
-    .alert(
-      "NearDesk", isPresented: Binding(get: { !m.result.isEmpty }, set: { _ in m.result = "" })
-    ) {
-      Button("好") {}
-    } message: {
-      Text(m.result)
-    }
+    .modifier(DeskFeedback(m: m))
   }
 }
 struct Connected: View {
@@ -1805,5 +1799,50 @@ private struct ClassicMachineSheet: View {
       }.background(Color(uiColor: .systemGroupedBackground))
         .homeDetail("运行状态")
     }
+  }
+}
+
+struct DeskFeedback: ViewModifier {
+  @ObservedObject var m: Monitor
+  @AppStorage("classicCards") private var classic = false
+  @AppStorage("accent") private var accent = 0
+  private var colors: [Color] { [sea, .indigo, .blue, .orange, .pink] }
+  func body(content: Content) -> some View {
+    content.overlay {
+      if !m.result.isEmpty {
+        let ok = m.result == "双向连接已确认"
+        let timeout = m.result.hasPrefix("未收到")
+        let tint = classic ? colors[colors.indices.contains(accent) ? accent : 0] : Journal.ink
+        ZStack {
+          Color.black.opacity(0.22).ignoresSafeArea().onTapGesture { m.result = "" }
+          VStack(spacing: 16) {
+            HStack(spacing: 12) {
+              Image(systemName: ok ? "checkmark" : timeout ? "icloud.slash" : "info.circle")
+                .font(.title3).foregroundStyle(tint).frame(width: 42, height: 42)
+                .background(classic ? tint.opacity(0.12) : ok ? Journal.lime : Journal.orange,
+                            in: RoundedRectangle(cornerRadius: 14))
+              VStack(alignment: .leading, spacing: 5) {
+                Text(ok ? "连接正常" : timeout ? "等待确认超时" : "操作提示").font(.headline)
+                Text(m.result).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+              Button { m.result = "" } label: { Text("知道了").frame(maxWidth: .infinity, minHeight: 44).contentShape(Capsule()) }
+                .background(tint.opacity(0.09), in: Capsule())
+              if timeout, let d = m.desk {
+                Button { m.result = ""; m.requestSnapshot(for: d.id) } label: {
+                  Text("刷新状态").frame(maxWidth: .infinity, minHeight: 44).contentShape(Capsule())
+                }
+                  .background(classic ? tint : Journal.lime, in: Capsule())
+                  .foregroundStyle(classic ? Color.white : Journal.ink)
+              }
+            }.buttonStyle(.plain).font(.subheadline.weight(.medium))
+          }.foregroundStyle(classic ? Color.primary : Journal.ink)
+            .padding(18).frame(maxWidth: 354)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26))
+            .padding(.horizontal, 22).accessibilityAddTraits(.isModal)
+        }.transition(.opacity)
+      }
+    }.animation(.easeOut(duration: 0.18), value: m.result.isEmpty)
   }
 }

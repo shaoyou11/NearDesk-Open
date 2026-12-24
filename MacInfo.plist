@@ -4,5 +4,11 @@
 <dict>
 	<key>CFBundleIconFile</key>
 	<string>NearDesk.icns</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_neardesk._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>在同一网络内加密同步 iPhone 请求和 Mac 状态。</string>
 </dict>
 </plist>

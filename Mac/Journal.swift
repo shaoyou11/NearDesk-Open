@@ -707,18 +707,91 @@ struct MacRelease: Decodable {
     return item
   }
   func download() async throws -> URL {
-    guard let asset = package else { throw URLError(.badServerResponse) }
+    guard newer(than: Self.current), let asset = package,
+          let signature = assets.first(where: { $0.name == asset.name + ".sig" })
+    else { throw URLError(.badServerResponse) }
     let data = try await Self.fetch("/assets/\(asset.id)", binary: true)
+    let signed = try await Self.fetch("/assets/\(signature.id)", binary: true)
+    return try await Task.detached(priority: .utility) {
+      try prepare(data, signature: signed, installed: Bundle.main.bundleURL)
+    }.value
+  }
+
+  func prepare(_ data: Data, signature: Data, installed: URL) throws -> URL {
+    let fm = FileManager.default
     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    guard asset.digest == "sha256:" + hash else { throw URLError(.cannotDecodeRawData) }
-    let dir = try FileManager.default.url(
-      for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    let file = dir.appendingPathComponent(asset.name)
-    if FileManager.default.fileExists(atPath: file.path), try Data(contentsOf: file) == data {
-      return file
+    let key = try Curve25519.Signing.PublicKey(rawRepresentation: Data(base64Encoded: "uuUwHnrzaKCFUK4KcUiwTGfWbqLp1UUl1Dz9/ROix6I=")!)
+    guard package?.digest == "sha256:" + hash, key.isValidSignature(signature, for: data),
+          installed.pathExtension == "app", let old = Bundle(url: installed),
+          let local = old.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+          newer(than: local), fm.isWritableFile(atPath: installed.deletingLastPathComponent().path)
+    else { throw URLError(.cannotDecodeRawData) }
+    let dir = installed.deletingLastPathComponent().appendingPathComponent(".NearDesk-" + UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let zip = dir.appendingPathComponent("update.zip")
+    try data.write(to: zip, options: .withoutOverwriting)
+    defer { try? fm.removeItem(at: zip) }
+    func check(_ path: String, _ args: [String]) throws {
+      let job = Process()
+      job.executableURL = URL(fileURLWithPath: path)
+      job.arguments = args
+      job.standardOutput = FileHandle.nullDevice
+      job.standardError = FileHandle.nullDevice
+      try job.run()
+      job.waitUntilExit()
+      guard job.terminationStatus == 0 else { throw URLError(.cannotDecodeContentData) }
     }
-    try data.write(to: file, options: .withoutOverwriting)
-    return file
+    try check("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path])
+    let app = dir.appendingPathComponent("NearDesk.app")
+    try check("/usr/bin/codesign", ["--verify", "--strict", "--deep", app.path])
+    guard let candidate = Bundle(url: app), candidate.bundleIdentifier == old.bundleIdentifier,
+      candidate.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version,
+      (candidate.object(forInfoDictionaryKey: "PrivateMacRepository") as? String)
+        == (old.object(forInfoDictionaryKey: "PrivateMacRepository") as? String),
+      candidate.executableURL?.lastPathComponent == "NearDesk",
+      fm.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/NearDesk").path)
+    else { throw URLError(.cannotDecodeContentData) }
+    return dir
+  }
+
+  // Only the running application exits. Keep its original bundle alongside
+  // the staging area so a failed rename or launch can be rolled back.
+  static func install(_ dir: URL, installed: URL, pid: Int32) throws {
+    let helper = Process()
+    helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+    helper.arguments = ["-c", """
+      set -eu
+      app=$1
+      dir=$2
+      old=$3
+      cd "$dir"
+      n=0
+      while kill -0 "$old" 2>/dev/null; do
+        n=$((n+1))
+        [ "$n" -lt 150 ] || exit 1
+        sleep 0.1
+      done
+      launch() { /usr/bin/open -g -n "$app" --args --resume-away; }
+      /bin/mv "$app" "$dir/previous.backup" || { launch; exit 1; }
+      if /bin/mv "$dir/NearDesk.app" "$app"; then
+        if launch; then
+          sleep 6
+          for proc in $(/usr/bin/pgrep -x NearDesk || true); do
+            [ "$(/bin/ps -p "$proc" -o comm=)" != "$app/Contents/MacOS/NearDesk" ] || exit 0
+          done
+          # Never replace an application that could still be running.
+          if /usr/bin/pgrep -x NearDesk >/dev/null; then exit 0; fi
+        fi
+        /bin/mv "$app" "$dir/failed.backup"
+      fi
+      /bin/mv "$dir/previous.backup" "$app"
+      launch
+      """, "NearDesk", installed.path, dir.path, String(pid)]
+    helper.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+    helper.standardInput = FileHandle.nullDevice
+    helper.standardOutput = FileHandle.nullDevice
+    helper.standardError = FileHandle.nullDevice
+    try helper.run()
   }
 }
 
@@ -741,9 +814,8 @@ struct MacRelease: Decodable {
       do {
         if let next {
           let file = try await next.download()
-          NSWorkspace.shared.activateFileViewerSelecting([file])
-          message = "已校验下载包，请退出后替换应用"
-          self.next = nil
+          try MacRelease.install(file, installed: Bundle.main.bundleURL, pid: ProcessInfo.processInfo.processIdentifier)
+          NSApp.terminate(nil)
         } else {
           let latest = try await MacRelease.latest()
           if latest.newer(than: MacRelease.current) {
@@ -760,7 +832,7 @@ struct MacRelease: Decodable {
       } catch {
         message =
           next != nil
-          ? "下载失败，请检查网络或同名文件" : (MacRelease.linked ? "检查失败，请确认网络和 gh 登录" : "暂无法获取 GitHub 版本")
+          ? "更新失败，请检查网络、签名和目录权限" : (MacRelease.linked ? "检查失败，请确认网络和 gh 登录" : "暂无法获取 GitHub 版本")
       }
     }
   }
@@ -769,12 +841,12 @@ struct UpdateButton: View {
   @ObservedObject private var model = UpdateModel.shared
   var body: some View {
     HStack(spacing: 10) {
-      Text(model.busy ? (model.next == nil ? "正在检查…" : "正在下载…") : model.message).font(.callout)
+      Text(model.busy ? (model.next == nil ? "正在检查…" : "正在下载并校验…") : model.message).font(.callout)
         .foregroundStyle(.secondary)
       Button {
         model.run()
       } label: {
-        Label(model.next.map { "下载 " + $0.version } ?? "检查更新", systemImage: "arrow.down.circle")
+        Label(model.next.map { "安装并重启 · " + $0.version } ?? "检查更新", systemImage: "arrow.down.circle")
           .padding(.horizontal, 14).frame(height: 34).background(Paper.soft, in: Capsule())
       }.buttonStyle(DeskPress()).foregroundStyle(Paper.green).disabled(model.busy)
         .help("当前版本 " + MacRelease.current + " · GitHub Releases")

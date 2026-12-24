@@ -8,7 +8,7 @@
 
 | 组件 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Mac 菜单栏应用 | 1.8.0 · macOS 15 起 | [联动版工程](project.yml) · [Mac 源码](Mac/) |
+| Mac 菜单栏应用 | 1.8.1 · macOS 15 起 | [联动版工程](project.yml) · [Mac 源码](Mac/) |
 | iPhone 工位助手 | 1.2 · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
 | ESP32-C3 | 1.5.5 · 4 MB · 原生 USB | [固件 ZIP](firmware/1.5.5/NearDesk-C3-1.5.5.zip) · [SHA-256](firmware/1.5.5/SHA256SUMS) · [固件源码](src/main.cpp) |
 
@@ -37,7 +37,7 @@
 
 <img src="docs/images/mac-general.png" width="610" alt="通用设置和检查更新"> <img src="docs/images/mac-menu.png" width="220" alt="彩色手账菜单栏">
 
-以上为示例数据。打开「通用 → 检查更新」可查询 GitHub Releases。发现新版后点击下载，应用核对 SHA-256 并在 Finder 中选中压缩包。退出应用后手动替换，保留原有配置。公开包是 Apple 芯片 Mac 单机版，采用本地临时签名，未经公证。自行签名的 iPhone 联动版请从源码更新。
+以上为示例数据。打开「通用 → 检查更新」可查询 GitHub Releases。从 Mac 1.8.1 起，点击「安装并重启」后会校验发布签名、SHA-256、应用标识和版本，自动替换并重启 NearDesk。安装位置须可写，旧版保留在同目录隐藏备份中。公开包是 Apple 芯片 Mac 单机版，采用本地临时签名，未经公证。自行签名的 iPhone 联动版请从源码更新。
 
 
 | 你想做什么 | 打开这里 | 调整建议 |
