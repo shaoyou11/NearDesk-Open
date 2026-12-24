@@ -112,8 +112,21 @@ extension Connected {
     let dates = m.channelDates(for: d.id)
     return DisclosureGroup {
       VStack(spacing: 10) {
-        syncDate("局域网快照", dates.local)
-        syncDate("iCloud 快照", dates.cloud)
+        VStack(spacing: 0) {
+          syncDate("局域网直连", "wifi", Journal.mint, dates.local)
+          Divider().padding(.leading, 46)
+          syncDate("办公入口", "network", Journal.orange, dates.office,
+                   empty: m.hasOffice(d.id) ? "待连接" : "待配置")
+          Divider().padding(.leading, 46)
+          syncDate("iCloud", "icloud", Journal.sky, dates.cloud)
+        }.padding(.horizontal, 12)
+          .background(classic ? Color(uiColor: .tertiarySystemGroupedBackground) : Journal.ink.opacity(0.035),
+                      in: RoundedRectangle(cornerRadius: 18))
+        HStack {
+          Text("自动切换")
+          Spacer()
+          if let ms = m.latency(d) { Text("上次响应 \(ms) ms").monospacedDigit() }
+        }.font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8)
         Button { m.send(.check, to: d.id) } label: {
           Label(checkingConnection ? "正在检查…" : "检查双向连接", systemImage: "arrow.left.arrow.right")
             .labelStyle(.titleAndIcon).frame(maxWidth: .infinity, minHeight: 44)
@@ -130,13 +143,20 @@ extension Connected {
       }.frame(minHeight: classic ? 52 : 60)
     }.tint(classic ? tint : SettingHue.deep).modifier(SyncRowStyle(classic: classic))
   }
-  private func syncDate(_ name: String, _ stamp: Date?) -> some View {
-    HStack {
-      Text(name)
-      Spacer()
-      Text(stamp.map { china($0, "MM-dd HH:mm:ss") } ?? "暂无")
-        .foregroundStyle(.secondary).monospacedDigit()
-    }.font(.footnote)
+  private func syncDate(_ name: String, _ icon: String, _ color: Color, _ stamp: Date?,
+                        empty: String = "暂无记录") -> some View {
+    let selected = m.transport(for: d) == name
+    return HStack(spacing: 10) {
+      Image(systemName: icon).font(.system(size: 15, weight: .medium))
+        .foregroundStyle(classic ? tint : Journal.ink)
+        .frame(width: 32, height: 32)
+        .background(classic ? tint.opacity(0.10) : color, in: RoundedRectangle(cornerRadius: 11))
+      Text(name).font(.subheadline.weight(.medium))
+      if selected { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(classic ? tint : sea) }
+      Spacer(minLength: 2)
+      Text(stamp.map { china($0, "MM-dd HH:mm:ss") } ?? empty)
+        .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+    }.frame(minHeight: 50)
   }
   private var checkingConnection: Bool {
     if case .check? = m.pending?.kind { return true }

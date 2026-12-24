@@ -52,7 +52,35 @@ struct DeskChannel {
   struct Packet: Codable {
     let query: SnapshotQuery
     let command: Request?
+    var office: Bool? = nil
   }
+
+  static let port: UInt16 = 49726
+  static func officeSlot(_ id: UUID) -> String { "office." + id.uuidString }
+  // Only a private IPv4 destination on our dedicated port. Never publish a public interface.
+  static func isPrivate(_ host: String) -> Bool {
+    guard let address = IPv4Address(host) else { return false }
+    let b = Array(address.rawValue)
+    return b[0] == 10 || (b[0] == 172 && (16...31).contains(b[1]))
+      || (b[0] == 192 && b[1] == 168)
+  }
+  func officeHost(_ id: UUID) -> String? {
+    guard let data: Data = Sync.read(Self.officeSlot(id)),
+      let box = try? AES.GCM.SealedBox(combined: data),
+      let raw = try? AES.GCM.open(box, using: SymmetricKey(data: secret),
+        authenticating: Data(Self.officeSlot(id).utf8)),
+      let host = String(data: raw, encoding: .utf8), Self.isPrivate(host) else { return nil }
+    return host
+  }
+  #if os(macOS)
+  func publishOffice(_ id: UUID, host: String) {
+    let slot = Self.officeSlot(id)
+    guard Self.isPrivate(host), officeHost(id) != host,
+      let data = try? AES.GCM.seal(Data(host.utf8), using: SymmetricKey(data: secret),
+        authenticating: Data(slot.utf8)).combined else { return }
+    Sync.put(data, slot)
+  }
+  #endif
 
   func send<T: Encodable>(_ item: T, over c: NWConnection, context: String, finish: Bool = false) {
     do {
@@ -85,15 +113,38 @@ struct DeskChannel {
     }
   }
 
-  func fetch(_ packet: Packet, reply: @escaping (Desk) -> Void) {
-    let endpoint = NWEndpoint.service(name: name, type: Self.type, domain: "local.", interface: nil)
-    let c = NWConnection(to: endpoint, using: .tcp)
-    c.start(queue: .main)
-    receive(c, context: packet.query.id.uuidString) { (desk: Desk) in
-      c.cancel()
-      guard packet.query.answered(by: desk) else { return }
-      reply(desk)
+  func fetch(_ packet: Packet, office: String? = nil, reply: @escaping (Desk, Bool, Int) -> Void) {
+    var finished = false
+    let start = DispatchTime.now()
+    func attempt(_ endpoint: NWEndpoint, remote: Bool) {
+      let c = NWConnection(to: endpoint, using: .tcp)
+      var ended = false
+      func advance() {
+        guard !ended, !finished else { return }
+        ended = true
+        c.cancel()
+        if !remote, let office, Self.isPrivate(office), let port = NWEndpoint.Port(rawValue: Self.port) {
+          attempt(.hostPort(host: NWEndpoint.Host(office), port: port), remote: true)
+        }
+      }
+      c.stateUpdateHandler = { state in
+        switch state {
+        case .failed, .cancelled: advance()
+        default: break
+        }
+      }
+      c.start(queue: .main)
+      receive(c, context: packet.query.id.uuidString) { (desk: Desk) in
+        guard !ended, !finished, packet.query.answered(by: desk) else { advance(); return }
+        finished = true
+        c.cancel()
+        reply(desk, remote, Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000))
+      }
+      var outbound = packet
+      outbound.office = remote
+      send(outbound, over: c, context: "request")
+      DispatchQueue.main.asyncAfter(deadline: .now() + (remote ? 3.0 : office == nil ? 7.0 : 1.25)) { advance() }
     }
-    send(packet, over: c, context: "request")
+    attempt(.service(name: name, type: Self.type, domain: "local.", interface: nil), remote: false)
   }
 }

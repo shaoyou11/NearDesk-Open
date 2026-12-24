@@ -24,6 +24,8 @@
               Text(relay.networkStatus).foregroundStyle(.secondary)
               Button("立即同步") { relay.requestSync() }.disabled(!relay.canSync)
             }
+            Label(relay.officeStatus, systemImage: "network")
+              .font(.callout.weight(.medium)).foregroundStyle(.secondary).padding(.leading, 27)
             Text(relay.statusText).font(.callout).monospacedDigit().foregroundStyle(.secondary)
               .padding(.leading, 27)
           }
@@ -347,6 +349,42 @@
       case .check: break
       }
     }
+    private var officeCheck = Date.distantPast
+    private var officeReady = false
+    private var useDynamicPort = false
+    private func advertiseOffice(_ key: Data) {
+      guard listener?.state == .ready, officeCheck.timeIntervalSinceNow < -30 else { return }
+      officeCheck = Date()
+      let slot = DeskChannel.officeSlot(desk.id)
+      let active = path.currentPath
+      var list: UnsafeMutablePointer<ifaddrs>?
+      guard getifaddrs(&list) == 0 else { return }
+      defer { freeifaddrs(list) }
+      var item = list
+      while let entry = item?.pointee, !useDynamicPort {
+        item = entry.ifa_next
+        guard let addr = entry.ifa_addr, addr.pointee.sa_family == AF_INET,
+          active.availableInterfaces.contains(where: {
+            ($0.type == .wiredEthernet || $0.type == .wifi) && active.usesInterfaceType($0.type)
+              && $0.name == String(cString: entry.ifa_name)
+          }) else { continue }
+        var bytes = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &bytes, socklen_t(bytes.count),
+          nil, 0, NI_NUMERICHOST) == 0 else { continue }
+        let host = String(cString: bytes)
+        if DeskChannel.isPrivate(host) {
+          let channel = DeskChannel(secret: key)
+          channel.publishOffice(desk.id, host: host)
+          officeReady = channel.officeHost(desk.id) == host
+          return
+        }
+      }
+      officeReady = false
+      if online && Sync.cloud.data(forKey: slot) != nil { Sync.cloud.removeObject(forKey: slot) }
+    }
+    var officeStatus: String {
+      officeReady && listener?.state == .ready ? "办公入口已就绪 · 需手机分流" : "办公入口未就绪"
+    }
     private var listener: NWListener?
     private var listenerKey: Data?
     private var retryAt = Date.distantPast
@@ -388,7 +426,7 @@
     private func startLocal(_ app: MenuApp) {
       let slot = DeskChannel.slot(desk.id)
       let saved: Data? = Sync.read(slot)
-      if listener != nil, listenerKey == saved { return }
+      if listener != nil, let saved, listenerKey == saved { advertiseOffice(saved); return }
       listener?.cancel()
       listener = nil
       guard Date() >= retryAt else { return }
@@ -400,13 +438,20 @@
         Sync.put(secret, slot)
       }
       let channel = DeskChannel(secret: secret)
-      guard let service = try? NWListener(using: .tcp) else { return }
+      let port = useDynamicPort ? NWEndpoint.Port.any : NWEndpoint.Port(rawValue: DeskChannel.port)!
+      guard let service = try? NWListener(using: .tcp, on: port) else { useDynamicPort = true; return }
       listenerKey = secret
       listener = service
       service.service = .init(name: channel.name, type: DeskChannel.type)
       service.stateUpdateHandler = { [weak self, weak service] state in
         guard let self, self.listener === service else { return }
-        if case .failed = state { service?.cancel(); self.listener = nil }
+        if case .ready = state { self.officeCheck = .distantPast; self.advertiseOffice(secret) }
+        if case .failed = state {
+          service?.cancel()
+          self.listener = nil
+          self.officeReady = false
+          if !self.useDynamicPort { self.useDynamicPort = true; self.retryAt = .distantPast }
+        }
       }
       service.newConnectionHandler = { [weak self, weak service, weak app] c in
         guard let self, self.activeConnections < 8 else { c.cancel(); return }
@@ -420,7 +465,7 @@
             self.defaults.bool(forKey: "phoneLink"), let current: Data = Sync.read(slot), current == secret,
             packet.query.valid(for: self.desk.id, at: Date()) else { c.cancel(); return }
           self.lastPhone = Date()
-          self.route = "局域网"
+          self.route = packet.office == true ? "办公入口" : "局域网"
           self.tick(app, local: packet)
           var snapshot = self.desk
           snapshot.refreshReceipt = packet.query.id
@@ -437,6 +482,9 @@
           listener?.cancel()
           listener = nil
           listenerKey = nil
+          officeReady = false
+          useDynamicPort = false
+          Sync.cloud.removeObject(forKey: DeskChannel.officeSlot(desk.id))
           retryAt = .distantPast
           lastPhone = nil
           lastCloudRequest = nil
@@ -514,7 +562,7 @@
       {
         defaults.set(r.id.uuidString, forKey: "linkLast")
         lastPhone = Date()
-        route = local?.command == nil ? "iCloud" : "局域网"
+        route = local?.command == nil ? "iCloud" : (local?.office == true ? "办公入口" : "局域网")
         execute(r, app)
       }
       let p = app.prefs

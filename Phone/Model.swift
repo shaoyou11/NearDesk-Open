@@ -84,16 +84,26 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     return d
   }
   private var nearby = [UUID: (desk: Desk, key: Data)]()
+  private var lanDates = [UUID: Date]()
+  private var officeDates = [UUID: Date]()
+  private var directLatency = [UUID: Int]()
+  func hasOffice(_ id: UUID) -> Bool {
+    guard let key: Data = Sync.read(DeskChannel.slot(id)), key.count == 32 else { return false }
+    return DeskChannel(secret: key).officeHost(id) != nil
+  }
+  func latency(_ d: Desk) -> Int? {
+    nearby[d.id]?.desk.stamp == d.stamp ? directLatency[d.id] : nil
+  }
   private var cloudDates = [UUID: Date]()
   private var lastCloudRead = Date.distantPast
 
   func transport(for d: Desk) -> String {
     let viaLAN = nearby[d.id]?.desk.stamp == d.stamp
-    let name = viaLAN ? "局域网直连" : "iCloud"
+    let name = viaLAN ? (officeDates[d.id] == d.stamp ? "办公入口" : "局域网直连") : "iCloud"
     return d.recent ? name : "待同步 · 上次" + name
   }
-  func channelDates(for id: UUID) -> (local: Date?, cloud: Date?) {
-    (nearby[id]?.desk.stamp, cloudDates[id])
+  func channelDates(for id: UUID) -> (local: Date?, office: Date?, cloud: Date?) {
+    (lanDates[id], officeDates[id], cloudDates[id])
   }
   private var lastPoll = Date.distantPast
   private var cloudPoll = Date.distantPast
@@ -111,7 +121,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     lastQuery = query
     let available = direct(query)
     Task {
-      if available { try? await Task.sleep(for: .seconds(3)) }
+      if available { try? await Task.sleep(for: .seconds(hasOffice(id) ? 5 : 3)) }
       guard lastQuery == query, let current = desk, current.id == id, !query.answered(by: current),
         Date().timeIntervalSince(cloudPoll) >= 15 else { return }
       cloudPoll = Date()
@@ -124,9 +134,13 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   private func direct(_ query: SnapshotQuery, command: Request? = nil) -> Bool {
     let slot = DeskChannel.slot(query.target)
     guard let key: Data = Sync.read(slot), key.count == 32 else { return false }
-    DeskChannel(secret: key).fetch(.init(query: query, command: command)) { [weak self] d in
+    let channel = DeskChannel(secret: key)
+    channel.fetch(.init(query: query, command: command), office: channel.officeHost(query.target)) {
+      [weak self] d, office, ms in
       guard let self, let active: Data = Sync.read(slot), active == key,
             d.stamp > (self.nearby[d.id]?.desk.stamp ?? .distantPast) else { return }
+      if office { self.officeDates[d.id] = d.stamp } else { self.lanDates[d.id] = d.stamp }
+      self.directLatency[d.id] = ms
       self.nearby[d.id] = (d, key)
       self.read()
     }
@@ -264,7 +278,7 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     UserDefaults.standard.set(try? JSONEncoder().encode(r), forKey: "inFlight")
     let sent = direct(SnapshotQuery(target: id), command: r)
     Task {
-      if sent { try? await Task.sleep(for: .seconds(2)) }
+      if sent { try? await Task.sleep(for: .seconds(hasOffice(id) ? 5 : 2)) }
       guard pending?.id == r.id, r.valid, desk?.id == id else { return }
       Sync.put(r, "cmd." + id.uuidString)
       Sync.cloud.synchronize()
