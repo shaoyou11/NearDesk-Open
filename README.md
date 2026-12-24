@@ -9,7 +9,7 @@
 | 组件 | 当前版本 | 入口 |
 | --- | --- | --- |
 | Mac 菜单栏应用 | 1.8.8 · macOS 15 起 | [联动版工程](project.yml) · [Mac 源码](Mac/) |
-| iPhone 工位助手 | 1.3（45） · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
+| iPhone 工位助手 | 1.3（46） · iOS 18 起 | [iPhone 源码](Phone/) · [小组件和实时活动](Island/) |
 | ESP32-C3 | 1.5.6 · 4 MB · 原生 USB | [固件 ZIP](firmware/1.5.6/NearDesk-C3-1.5.6.zip) · [SHA-256](firmware/1.5.6/SHA256SUMS) · [固件源码](src/main.cpp) |
 
 > 三个组件独立版本管理。现有 C3 工作正常时，更新 Mac 或 iPhone 端无需重刷。上表中的应用版本对应当前源码。

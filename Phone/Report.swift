@@ -164,9 +164,10 @@ private struct ReportScreen: View {
           if r.recorded.isEmpty {
             ContentUnavailableView(
               "暂无在座记录", systemImage: "calendar",
-              description: Text("所选时段没有可统计的在座数据，可切换日期查看。")
+              description: Text("试试其他日期，或等 Mac 同步后再查看。")
             )
-            .frame(minHeight: 300)
+            .frame(minHeight: 220).foregroundStyle(classic ? Color.primary : Journal.ink)
+            .background(classic ? card : Journal.sky.opacity(0.35), in: RoundedRectangle(cornerRadius: 22))
           } else {
             summary(r)
               .contentShape(Rectangle())
@@ -249,7 +250,7 @@ private struct ReportScreen: View {
     VStack(alignment: .leading, spacing: 7) {
       Text(title).font(.subheadline)
       Text(value).font(.title3.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.7)
-      Text(sub).font(.caption).foregroundStyle(.secondary)
+      Text(sub).font(.caption).foregroundStyle(.secondary).minimumScaleFactor(0.75)
     }.lineLimit(1).padding(14).frame(maxWidth: .infinity, alignment: .leading)
       .background(classic ? card : color, in: RoundedRectangle(cornerRadius: 20))
   }
@@ -261,7 +262,7 @@ private struct ReportScreen: View {
         HStack {
           Text("每日在座").font(.headline)
           Spacer()
-          Text("点按日期查看日报").font(.caption).foregroundStyle(.secondary)
+          Text("点按色块查看日报").font(.caption).foregroundStyle(.secondary)
         }
         MonthHeatmap(report: r, accent: accent) { select($0, mode: .day) }
       }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 22))
@@ -273,37 +274,40 @@ private struct ReportScreen: View {
                "累计 " + DeskDay.duration(r.days.reduce(0) { $0 + $1.data.awayTime }), Journal.lavender)
         }
       }
-      VStack(alignment: .leading, spacing: 12) {
-        Text("月度对比").font(.headline)
-        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 10) {
-          GridRow {
-            Text("月份")
-            Text("记录天数").frame(maxWidth: .infinity, alignment: .trailing)
-            Text("累计在座").frame(maxWidth: .infinity, alignment: .trailing)
-            Text("日均在座").frame(maxWidth: .infinity, alignment: .trailing)
-          }.font(.caption).foregroundStyle(.secondary)
-          comparisonRow(r)
-          comparisonRow(previous)
-        }.font(.footnote.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-        Text("仅统计已同步的在座记录。日均按有在座记录的天数计算。")
-          .font(.caption).foregroundStyle(.secondary)
-      }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 22))
+      if previous.recorded.isEmpty {
+        Label(china(prior, "M 月") + "没有在座记录，暂时无法对比", systemImage: "calendar")
+          .font(.footnote).foregroundStyle(.secondary).padding(.top, 3)
+      } else {
+        let peak = max(r.total, previous.total, 1)
+        VStack(alignment: .leading, spacing: 15) {
+          Label("月度对比", systemImage: "chart.bar.xaxis").font(.headline)
+          comparisonRow(r, peak: peak, current: true)
+          comparisonRow(previous, peak: peak, current: false)
+        }.padding(16)
+          .background(classic ? card : Journal.orange.opacity(0.38), in: RoundedRectangle(cornerRadius: 22))
+      }
     }
   }
 
-  private func comparisonRow(_ period: ReportPeriod) -> some View {
-    let empty = period.recorded.isEmpty
-    func duration(_ seconds: Double) -> String {
-      if empty { return "—" }
-      let minutes = Int(seconds / 60)
-      return minutes == 0 ? "不足 1 分" : "\(minutes / 60)时\(minutes % 60)分"
-    }
-    return GridRow {
-      Text(china(period.focus, "M 月"))
-      Text(empty ? "暂无记录" : "\(period.recorded.count) 天").frame(maxWidth: .infinity, alignment: .trailing)
-      Text(duration(period.total)).frame(maxWidth: .infinity, alignment: .trailing)
-      Text(duration(period.average)).frame(maxWidth: .infinity, alignment: .trailing)
-    }
+  private func comparisonRow(_ period: ReportPeriod, peak: Double, current: Bool) -> some View {
+    let color = current ? accent : (classic ? tint.opacity(0.55) : Journal.paper(0xB45325, 0xFFB085))
+    return VStack(alignment: .leading, spacing: 7) {
+      HStack {
+        Text(china(period.focus, "M 月"))
+          .font(.subheadline.weight(.semibold)).foregroundStyle(classic ? Color.primary : color)
+        Spacer()
+        Text(DeskDay.duration(period.total)).font(.subheadline.weight(.semibold))
+          .monospacedDigit().contentTransition(.numericText())
+      }
+      GeometryReader { g in
+        Capsule().fill(color.opacity(0.13))
+          .overlay(alignment: .leading) {
+            Capsule().fill(color).frame(width: max(7, g.size.width * period.total / peak))
+          }
+      }.frame(height: 7)
+      Text("在座 \(period.recorded.count) 天 · 日均 " + DeskDay.duration(period.average))
+        .font(.caption).foregroundStyle(.secondary)
+    }.accessibilityElement(children: .combine)
   }
 
   private func breakdown(_ r: ReportPeriod) -> some View {
@@ -314,7 +318,7 @@ private struct ReportScreen: View {
           Text(weekly ? "每日在座" : "在座分布").font(.headline)
           Spacer()
           if weekly {
-            Text("时 / 分").foregroundStyle(.secondary)
+            Text("点按柱形查看日报").foregroundStyle(.secondary)
           } else {
             NavigationLink("时段明细  ›") { DayDetails(day: day, journal: !classic).all }
               .frame(minHeight: 36)
@@ -510,7 +514,7 @@ private struct ReportCard: View {
           HStack {
             Text("每日在座").bold()
             Spacer()
-            Text("日均 " + DeskDay.duration(r.average))
+            Text("日均 " + DeskDay.duration(r.average)).lineLimit(1).minimumScaleFactor(0.75)
           }
           MonthHeatmap(report: r, accent: reportFill, compact: true)
           Divider()
@@ -523,7 +527,7 @@ private struct ReportCard: View {
           HStack {
             Text("每日在座").bold()
             Spacer()
-            Text("日均 " + DeskDay.duration(r.average))
+            Text("日均 " + DeskDay.duration(r.average)).lineLimit(1).minimumScaleFactor(0.75)
           }
           ReportBars(report: r, highlight: reportFill)
         } else {
@@ -679,12 +683,12 @@ struct MonthHeatmap: View {
           Text("仅有动态")
         }
         Spacer()
-        Text("短")
+        Text("少")
         ForEach(1...5, id: \.self) { level in
           RoundedRectangle(cornerRadius: 3).fill(accent.opacity(intensity(level)))
             .frame(width: 14, height: 12)
         }
-        Text("长")
+        Text("多")
       }.font(.caption2).foregroundStyle(.secondary).accessibilityHidden(true)
     }.onAppear {
       guard pick != nil, !quiet else { return }
@@ -696,10 +700,10 @@ struct MonthHeatmap: View {
     let total = day.data.total
     let selectable = available?.contains(day.id) ?? (total > 0)
     let active = selected == day.id
-    let level = total <= 0 ? 0 : min(5, 1 + Int(total / 7200))
+    let level = !selectable || total <= 0 ? 0 : min(5, 1 + Int(total / 7200))
     let tile = RoundedRectangle(cornerRadius: compact ? 8 : 11)
     let label = Text(String(number)).font(.subheadline.monospacedDigit().weight(.medium))
-      .foregroundStyle(selectable || total > 0 ? Color.primary : .secondary.opacity(0.58))
+      .foregroundStyle(selectable ? Color.primary : .secondary.opacity(0.58))
       .lineLimit(1).minimumScaleFactor(0.7)
       .frame(maxWidth: .infinity).frame(height: height)
       .background {
@@ -715,7 +719,7 @@ struct MonthHeatmap: View {
       Button { pick(day.id) } label: { label }
         .buttonStyle(Press()).disabled(!selectable)
         .accessibilityLabel(china(day.id, "M月d日"))
-        .accessibilityValue(total > 0 ? DeskDay.duration(total) : selectable ? "仅有动态" : "无记录")
+        .accessibilityValue(!selectable ? "无记录" : total > 0 ? DeskDay.duration(total) : "仅有动态")
         .accessibilityAddTraits(active ? .isSelected : [])
     } else {
       label

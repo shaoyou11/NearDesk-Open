@@ -53,7 +53,7 @@ extension Connected {
         battery.settingRow(.green)
       }
       if minutes > 0 || away || low {
-        Text("由 Mac 检测。离座后重新计算久坐时间。").font(.footnote).foregroundStyle(.secondary)
+        Text(minutes > 0 ? "由 Mac 检测，离座后重新计时。" : "由 Mac 检测并发送提醒。").font(.footnote).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
       }
     }
@@ -84,7 +84,7 @@ extension Connected {
           Text("亮屏 \(wake) · 离开 \(far) dBm").monospacedDigit()
           Text("可在 Mac「信号校准」中确认应用。").foregroundStyle(.secondary)
         } else {
-          Text("已采集 \(a.days) 天 · \(a.samples) 个样本，等待更多有效数据").foregroundStyle(.secondary)
+          Text(a.samples == 0 ? "等待采集有效信号" : "已采集 \(a.days) 天 · \(a.samples) 个样本，等待更多有效数据").foregroundStyle(.secondary)
         }
       }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(12)
         .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).padding(.vertical, 8)

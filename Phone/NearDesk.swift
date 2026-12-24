@@ -727,7 +727,7 @@ private struct HistoryCalendar: View {
             Text(china(month, "M 月") + "累计在座").font(.subheadline)
             Text(DeskDay.duration(report.total)).font(.system(size: 25, weight: .semibold)).monospacedDigit()
               .minimumScaleFactor(0.5).lineLimit(1).contentTransition(.numericText())
-            Text("\(dates.count) 天有记录").font(.footnote)
+            Text("\(dates.count) 天有动态").font(.footnote)
           }
           Spacer(minLength: 0)
           Image("JournalCalendar").resizable().scaledToFit().frame(width: 108, height: 118)
@@ -1312,17 +1312,17 @@ extension Connected {
     }.padding(.horizontal, 6).slab(8)
   }
   var classicHistory: some View {
-    let days = Set(d.events.map { ClassicHistoryCalendar.day($0.date) })
-    let dates = Set(days.map(SecurityPlan.key))
-    let selected = historyDay.flatMap { dates.contains($0) ? $0 : nil }
-    let list = d.events.filter { e in
-      if let selected, SecurityPlan.key(e.date) != selected { return false }
-      return filter == 0
-        || (e.icon.contains("lock.") && !e.icon.contains("clock")
+    let byDay = Dictionary(grouping: d.events) { ClassicHistoryCalendar.day($0.date) }
+    let days = Set(byDay.keys)
+    let chosen = historyDay.flatMap { key in days.first { SecurityPlan.key($0) == key } }
+    let selected = chosen.map(SecurityPlan.key)
+    let groups = byDay.filter { chosen == nil || $0.key == chosen }.mapValues { events in
+      events.filter { e in
+        filter == 0 || (e.icon.contains("lock.") && !e.icon.contains("clock")
           ? 1 : e.icon.contains("sun") || e.icon.contains("moon") ? 2 : 3) == filter
-    }
-    let groups = Dictionary(grouping: list) { china($0.date, "yyyy年M月d日") }
-    return VStack(alignment: .leading, spacing: 12) {
+      }
+    }.filter { !$0.value.isEmpty }
+    return LazyVStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 21) {
         ForEach(0..<4) { i in
           Button {
@@ -1349,7 +1349,7 @@ extension Connected {
           }.font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
             .frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(Press()).foregroundStyle(tint).disabled(days.isEmpty)
-          .accessibilityValue("\(list.count) 条记录")
+          .accessibilityValue("\(groups.values.reduce(0) { $0 + $1.count }) 条记录")
           .popover(isPresented: $showCalendar, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             ClassicHistoryCalendar(d: d, days: days, selected: selected, tint: tint) { day in
               historyDay = day
@@ -1360,13 +1360,13 @@ extension Connected {
           .onChange(of: d.id) { _, _ in historyDay = nil; showCalendar = false }
           .onChange(of: days.isEmpty) { _, empty in if empty { showCalendar = false } }
       }
-      if list.isEmpty { ContentUnavailableView("暂无相关动态", systemImage: "clock") }
-      ForEach(groups.keys.sorted { groups[$0]!.first!.date > groups[$1]!.first!.date }, id: \.self)
+      if groups.isEmpty { ContentUnavailableView("暂无相关动态", systemImage: "clock") }
+      ForEach(groups.keys.sorted(by: >), id: \.self)
       { day in
         if let date = groups[day]?.first?.date {
           let total = DeskDay(d, on: date).total
           HStack {
-            Text(day + " · 北京时间").foregroundStyle(.secondary)
+            Text(china(day, "yyyy年M月d日") + " · 北京时间").foregroundStyle(.secondary)
             Spacer()
             Text("累计在座 " + DeskDay.duration(total)).foregroundStyle(sea).monospacedDigit()
           }.font(.caption.weight(.medium)).padding(.horizontal, 3)
