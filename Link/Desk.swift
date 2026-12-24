@@ -4,6 +4,15 @@ import Foundation
 struct Moment: Codable, Identifiable, Equatable {
   var id = UUID(), date = Date()
   var title: String, icon: String
+
+  // Keep the synced state labels intact for history filters and report calculations.
+  var activityTitle: String {
+    switch title {
+    case "在工位": return "回到工位"
+    case "已离开": return "离开工位"
+    default: return title
+    }
+  }
 }
 struct Reading: Codable, Identifiable {
   let id: Date
@@ -294,6 +303,7 @@ struct DeskDay {
   }
   let start, end: Date
   var spans = [Span]()
+  var recentSpans: ReversedCollection<ArraySlice<Span>> { spans.suffix(5).reversed() }
   var current: Date?
   var lastAway: Span? { spans.last { !$0.seated && $0.end < end } }
 

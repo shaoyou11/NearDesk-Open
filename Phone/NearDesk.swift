@@ -798,7 +798,7 @@ struct JournalReceipt: View {
         Image("JournalMac").resizable().scaledToFit().frame(width: 144, height: 124)
           .modifier(StickerArrival())
           .accessibilityHidden(true)
-        Text(event.title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+        Text(event.activityTitle).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
         Text(china(event.date, "M 月 d 日  ·  HH:mm:ss")).font(.callout.monospacedDigit())
       }.foregroundStyle(JournalDates.ink).padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 316)
@@ -818,7 +818,7 @@ struct JournalReceipt: View {
         row("sun.max", "屏幕", screen)
         if let prior = preceding.first {
           let format = JournalDates.day(prior.date) == JournalDates.day(event.date) ? "HH:mm:ss" : "MM-dd HH:mm:ss"
-          row("clock.arrow.circlepath", "前一条动态", prior.title + " · " + china(prior.date, format))
+          row("clock.arrow.circlepath", "前一条动态", prior.activityTitle + " · " + china(prior.date, format))
         }
       }
     }

@@ -6,7 +6,17 @@ import Foundation
     let midnight = ISO8601DateFormatter().date(from: "2026-12-23T00:00:00+08:00")!
     func at(_ t: Double) -> Date { midnight.addingTimeInterval(t) }
     func mark(_ t: Double, _ title: String) -> Moment { Moment(date: at(t), title: title, icon: "") }
+    precondition(mark(0, "在工位").activityTitle == "回到工位")
+    precondition(mark(0, "已离开").activityTitle == "离开工位")
+    precondition(mark(0, "Mac 已锁定").activityTitle == "Mac 已锁定")
     var sample = Desk()
+    var preview = DeskDay(sample)
+    preview.spans = []
+    for count in 0...8 {
+      precondition(preview.recentSpans.count == min(5, count))
+      precondition(preview.recentSpans.map(\.start) == (0..<count).reversed().prefix(5).map { at(Double($0)) })
+      preview.spans.append(.init(start: at(Double(count)), end: at(Double(count + 1)), seated: count.isMultiple(of: 2)))
+    }
     let stamp = at(0)
     for (resting, interval) in [(false, 120.0), (true, 1800.0)] {
       precondition(!SnapshotSchedule.due(after: stamp, at: at(interval - 1), resting: resting, changed: false))

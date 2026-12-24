@@ -163,7 +163,7 @@ struct EventRow: View {
     HStack(spacing: 12) {
       Image(systemName: code).font(.system(size: 15, weight: .medium))
         .frame(width: 36, height: 36).background(fill, in: RoundedRectangle(cornerRadius: 12))
-      Text(event.title).font(.subheadline.weight(.medium))
+      Text(event.activityTitle).font(.subheadline.weight(.medium))
       Spacer(minLength: 4)
       Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
     }.frame(minHeight: (dense ? Self.denseHeight : (compact ? 53 : 55)) + extraHeight).contentShape(Rectangle())
@@ -358,7 +358,7 @@ struct ClassicEventRow: View {
           Color(uiColor: .secondarySystemGroupedBackground), in: Circle()
         ).frame(minHeight: compact ? Self.compactHeight + extraHeight : 44)
       }
-      Text(event.title).font(.subheadline.weight(.medium))
+      Text(event.activityTitle).font(.subheadline.weight(.medium))
       Spacer()
       Text(china(event.date, "HH:mm:ss")).font(.footnote.monospacedDigit()).foregroundStyle(
         .secondary)
@@ -542,13 +542,13 @@ struct DayDetails: View {
           }.padding(18).background(card, in: RoundedRectangle(cornerRadius: 20))
           VStack(spacing: 0) {
             HStack {
-              Text(day.spans.count > 3 ? "最近时段" : "时段明细").font(.headline)
+              Text(day.spans.count > day.recentSpans.count ? "最近时段" : "时段明细").font(.headline)
               Spacer()
-              if day.spans.count > 3 {
+              if day.spans.count > day.recentSpans.count {
                 NavigationLink { all } label: { Text("查看全部 \(day.spans.count) 段  ›").font(.subheadline.weight(.medium)).frame(minHeight: 44) }
               }
             }.padding(.bottom, 5)
-            ForEach(day.spans.suffix(3).reversed()) { span in
+            ForEach(day.recentSpans) { span in
               row(span, compact: false)
               Divider().padding(.leading, 18)
             }
