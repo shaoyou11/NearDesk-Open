@@ -98,10 +98,6 @@ extension Connected {
       preference(.notices, noticeMode)
       preference(.appearance, "彩色手账")
       syncTransport
-      Button { m.send(.check, to: d.id) } label: {
-        SettingLink(icon: "arrow.left.arrow.right", hue: .sky, name: "检查双向连接",
-                    value: checkingConnection ? "检查中…" : "检测")
-      }.buttonStyle(Press()).disabled(m.authenticating || d.readOnly != false || m.pending != nil)
       preference(.about, phoneVersion)
     }.sheet(item: $settingsRoute, onDismiss: { securityEditor = nil }) { route in
       settingDetail(route)
@@ -118,11 +114,12 @@ extension Connected {
       VStack(spacing: 10) {
         syncDate("局域网快照", dates.local)
         syncDate("iCloud 快照", dates.cloud)
-        Button { refresh() } label: {
-          Label("刷新状态", systemImage: "arrow.clockwise")
-            .labelStyle(.titleAndIcon).frame(maxWidth: .infinity, minHeight: 36)
+        Button { m.send(.check, to: d.id) } label: {
+          Label(checkingConnection ? "正在检查…" : "检查双向连接", systemImage: "arrow.left.arrow.right")
+            .labelStyle(.titleAndIcon).frame(maxWidth: .infinity, minHeight: 44)
             .background((classic ? tint.opacity(0.1) : Journal.mint), in: Capsule())
-        }.buttonStyle(.plain).foregroundStyle(classic ? tint : Journal.ink)
+        }.buttonStyle(Press()).foregroundStyle(classic ? tint : Journal.ink)
+          .disabled(m.authenticating || d.readOnly != false || m.pending != nil)
       }.padding(.vertical, 10)
     } label: {
       HStack {
@@ -1098,18 +1095,6 @@ extension Connected {
       }.slab()
       VStack(spacing: 0) {
         syncTransport
-        Divider().padding(.leading, 31)
-        Button { m.send(.check, to: d.id) } label: {
-          HStack {
-            Label("检查双向连接", systemImage: "arrow.left.arrow.right")
-            Spacer()
-            if case .check? = m.pending?.kind {
-              Text("检查中…").font(.caption).foregroundStyle(.secondary)
-            } else {
-              Image(systemName: "arrow.up.right.circle").foregroundStyle(tint)
-            }
-          }.frame(minHeight: 52).contentShape(Rectangle())
-        }.buttonStyle(Press()).disabled(m.authenticating || d.readOnly != false || m.pending != nil)
         Divider().padding(.leading, 31)
         ClassicAboutNearDesk(desk: d)
       }.font(.subheadline).padding(.horizontal, 16).slab(0)
