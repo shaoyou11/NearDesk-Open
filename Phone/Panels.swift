@@ -124,16 +124,15 @@ extension Connected {
         }.padding(.horizontal, 12)
           .background(classic ? Color(uiColor: .tertiarySystemGroupedBackground) : Journal.ink.opacity(0.035),
                       in: RoundedRectangle(cornerRadius: 18))
-        HStack {
-          Text("自动切换")
-          Spacer()
-          if let check {
-            Text("检测于 " + china(check.query.date)).monospacedDigit()
-          }
-        }.font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8)
         Button { m.checkChannels(d.id) } label: {
-          Label(running ? "正在检测…" : "检测三个通道", systemImage: "arrow.left.arrow.right")
-            .labelStyle(.titleAndIcon).frame(maxWidth: .infinity, minHeight: 44)
+          HStack(spacing: 6) {
+            Text("自动切换").frame(maxWidth: .infinity, alignment: .leading)
+            Label(running ? "检测中…" : "检测连接", systemImage: "arrow.left.arrow.right")
+              .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
+            Text(check.map { "上次 " + china($0.query.date) } ?? "未检测")
+              .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+          }.font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46)
             .background((classic ? tint.opacity(0.1) : Journal.mint), in: Capsule())
         }.buttonStyle(Press()).foregroundStyle(classic ? tint : Journal.ink)
           .disabled(running || (check?.elapsed ?? 15000) < 15000 || m.authenticating || d.readOnly != false || m.pending != nil)
