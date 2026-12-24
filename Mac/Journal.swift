@@ -240,6 +240,23 @@ struct MenuOverview: View {
           Toggle("工位感知", isOn: $p.options.enabled).labelsHidden().toggleStyle(.switch).tint(
             Paper.green)
         }
+        line("pause.circle", "临时暂停") {
+          Menu {
+            ForEach([15, 30, 60], id: \.self) { minutes in
+              Button("\(minutes) 分钟") { p.pauseFor(minutes) }
+            }
+            if p.pauseUntil != nil {
+              Divider()
+              Button("立即恢复") { p.pauseFor(0) }
+            }
+          } label: {
+            if let until = p.pauseUntil {
+              Text("至 " + AttendanceCard.clock.string(from: until)).monospacedDigit()
+            } else {
+              Text("选择时长")
+            }
+          }.fixedSize().disabled(!p.options.enabled && p.pauseUntil == nil)
+        }
         if p.mode == 0 {
           Button {
             action(.pair)
@@ -575,6 +592,7 @@ struct JournalRecords: View {
       ).background(pair.1, in: RoundedRectangle(cornerRadius: 11))
       HStack {
         Text(names[entry.text] ?? entry.text).help(entry.text)
+        TimingBadge(entry: entry)
         Spacer()
         Text(entry.date, formatter: date == nil ? Self.full : Self.clock).monospacedDigit()
           .foregroundStyle(.secondary).help(SettingsView.format.string(from: entry.date))
@@ -851,5 +869,98 @@ struct UpdateButton: View {
       }.buttonStyle(DeskPress()).foregroundStyle(Paper.green).disabled(model.busy)
         .help("当前版本 " + MacRelease.current + " · GitHub Releases")
     }
+  }
+}
+
+struct TimingBadge: View {
+  let entry: Entry
+  @State private var expanded = false
+  @Environment(\.journalStyle) private var journal
+  var body: some View {
+    if let timing = SignalTrace.shared.timing(for: entry.text, at: entry.date) {
+      let elapsed = String(format: "%.2f 秒", timing.finished.timeIntervalSince(timing.started))
+      let unlock = entry.text == "已确认系统解除锁定"
+      Button { expanded.toggle() } label: {
+        Label(elapsed, systemImage: timing.boosted ? "bolt.fill" : "timer")
+          .font(.callout.weight(.medium)).monospacedDigit()
+          .foregroundStyle(journal ? Paper.green : Color.accentColor)
+          .padding(.horizontal, 9).frame(height: 24)
+          .background(journal ? Paper.soft : Color.accentColor.opacity(0.09), in: Capsule())
+      }.buttonStyle(DeskPress()).help("查看耗时和触发原因")
+        .popover(isPresented: $expanded) {
+          VStack(alignment: .leading, spacing: 12) {
+            Text(timing.reason).font(.headline)
+            LabeledContent(unlock ? "屏幕亮起" : "末次近距信号") {
+              Text(timing.started, formatter: SettingsView.format)
+            }
+            LabeledContent(unlock ? "系统解锁" : "系统锁定") {
+              Text(timing.finished, formatter: SettingsView.format)
+            }
+            Divider()
+            LabeledContent(unlock ? "亮屏至解锁" : "信号转弱至锁定（估算）", value: elapsed)
+            if timing.boosted {
+              Label("智能加速已生效", systemImage: "bolt.fill").foregroundStyle(
+                journal ? Paper.green : Color.accentColor)
+            }
+          }.monospacedDigit().frame(width: 286).padding(17)
+        }
+    }
+  }
+}
+
+struct CalibrationAdvice: View {
+  @ObservedObject var p: Preferences
+  @State private var proposal: DeskAdvice?
+  @Environment(\.journalStyle) private var journal
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var body: some View {
+    let advice = SignalTrace.shared.advice(p.options)
+    DeskCard(tone: Paper.violet) {
+      HStack {
+        Label("智能校准", systemImage: "waveform.path.ecg").font(.headline)
+        Spacer()
+        Text("近 7 天 · 已采集 \(advice.days) 天 · \(advice.samples) 个样本")
+          .monospacedDigit().foregroundStyle(.secondary)
+      }
+      if let wake = advice.wake, let far = advice.far {
+        let same = wake == p.options.displayLevel && far == p.options.far
+        HStack(spacing: 20) {
+          value("标准亮屏", current: p.options.displayLevel, suggested: wake)
+          value("离开", current: p.options.far, suggested: far)
+          Button(same ? "已采用" : "应用建议") { proposal = advice }.disabled(same)
+        }
+        Text("仅调整标准亮屏和离开阈值，回座确认条件不变。").font(.callout).foregroundStyle(.secondary)
+      } else {
+        Text("至少需要 2 天、120 个在座样本和 8 个离座弱信号样本。信号分布重叠时保留原设置。")
+          .font(.callout).foregroundStyle(.secondary)
+      }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: advice.wake)
+    .alert("应用校准建议？", isPresented: Binding(get: { proposal != nil },
+      set: { if !$0 { proposal = nil } }), presenting: proposal) { candidate in
+      Button("取消", role: .cancel) {}
+      Button("应用") {
+        let latest = SignalTrace.shared.advice(p.options)
+        guard let wake = candidate.wake, let far = candidate.far,
+          wake == latest.wake, far == latest.far else { return }
+        var updated = p.options
+        updated.wakeRSSI = wake
+        updated.far = far
+        p.options = updated
+      }
+    } message: { candidate in
+      if let wake = candidate.wake, let far = candidate.far {
+        Text("标准亮屏调整至 \(wake) dBm，离开调整至 \(far) dBm。")
+      }
+    }
+  }
+  private func value(_ name: String, current: Int, suggested: Int) -> some View {
+    HStack {
+      Text(name)
+      Spacer()
+      Text("\(current) → \(suggested) dBm").monospacedDigit().fontWeight(.medium)
+    }.padding(.horizontal, 10).frame(height: 34)
+      .background(journal ? Paper.base.opacity(0.65) : Color.secondary.opacity(0.08),
+        in: RoundedRectangle(cornerRadius: 10))
   }
 }

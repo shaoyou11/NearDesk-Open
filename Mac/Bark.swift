@@ -1,6 +1,7 @@
 import LocalAuthentication
 import Security
 import SwiftUI
+import UserNotifications
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func urlSession(
@@ -105,6 +106,181 @@ final class Bark: ObservableObject {
   }
 }
 
+final class DeskReminders: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+  static let shared = DeskReminders()
+  private let defaults = UserDefaults.standard
+  @Published var sitMinutes = UserDefaults.standard.integer(forKey: "sitMinutes") {
+    didSet { defaults.set(sitMinutes, forKey: "sitMinutes") }
+  }
+  @Published var awayUnlockAlert = UserDefaults.standard.bool(forKey: "awayUnlockAlert") {
+    didSet { defaults.set(awayUnlockAlert, forKey: "awayUnlockAlert") }
+  }
+  @Published var lowBatteryAlert = UserDefaults.standard.bool(forKey: "lowBatteryAlert") {
+    didSet { defaults.set(lowBatteryAlert, forKey: "lowBatteryAlert") }
+  }
+  @Published private(set) var local = UserDefaults.standard.bool(forKey: "localDeskAlerts")
+  @Published private(set) var permissionNote = ""
+  @Published private(set) var requesting = false
+  private var clock = PresenceReminderClock()
+  private var battery = BatteryReminderLatch(
+    low: Set(UserDefaults.standard.stringArray(forKey: "lowBatterySent") ?? []))
+
+  func setLocal(_ on: Bool) {
+    guard !requesting else { return }
+    permissionNote = ""
+    guard on else {
+      local = false
+      defaults.set(false, forKey: "localDeskAlerts")
+      return
+    }
+    requesting = true
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+      DispatchQueue.main.async {
+        self.requesting = false
+        self.local = allowed
+        self.defaults.set(allowed, forKey: "localDeskAlerts")
+        if !allowed { self.permissionNote = "请在系统设置的「通知」中允许 NearDesk 发送通知。" }
+      }
+    }
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) { completionHandler([.banner, .sound]) }
+
+  func resetPresence() { clock = PresenceReminderClock() }
+  func authorizedUnlock() {
+    clock.authorizedUnlock(at: ProcessInfo.processInfo.systemUptime)
+  }
+
+  func observe(
+    _ detector: Detector, active: Bool, secure: @autoclosure () -> Bool, now: TimeInterval
+  ) {
+    guard active && (sitMinutes > 0 || awayUnlockAlert) else {
+      resetPresence()
+      return
+    }
+    let returning = !detector.near.isEmpty || !detector.displayHits.isEmpty
+      || detector.earlyRequest.map { now - $0 < 6 } == true
+    guard let trigger = clock.observe(
+      seated: detector.home, clearlyAway: detector.away && !returning, locked: secure(),
+      recentSignal: now - detector.lastGood < 5, now: now,
+      sitMinutes: sitMinutes, alertAway: awayUnlockAlert
+    ) else { return }
+    switch trigger {
+    case .stretch(let minutes):
+      notify("已连续在座 \(minutes) 分钟，起来活动一下吧", icon: "figure.stand")
+    case .awayUnlock:
+      guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+        session["kCGSSessionOnConsoleKey"] as? Bool == true,
+        session["kCGSSessionUserIDKey"] as? UInt32 == getuid(),
+        session["CGSSessionScreenIsLocked"] as? Bool != true else { return }
+      notify("手机仍处于离座状态，Mac 已解锁，请确认是否本人操作", icon: "lock.trianglebadge.exclamationmark")
+    }
+  }
+
+  #if DESK_LINK
+  func batteries(_ current: [AccessoryCharge]) {
+    guard lowBatteryAlert else { return }
+    let old = battery.low
+    let now = Date()
+    var levels: [String] = []
+    for reading in current where reading.isMouse || reading.isKeyboard {
+      let key = reading.id + ":" + (reading.model ?? "")
+      guard battery.observe(id: key, percent: reading.percent,
+        age: now.timeIntervalSince(reading.sampled), cached: reading.lastKnown == true),
+        let percent = reading.percent else { continue }
+      let device = reading.isMouse ? "鼠标" : "键盘"
+      let message = "\(device)剩余 \(percent)%"
+      if !levels.contains(message) { levels.append(message) }
+    }
+    if old != battery.low { defaults.set(Array(battery.low), forKey: "lowBatterySent") }
+    if !levels.isEmpty {
+      notify(levels.joined(separator: "，") + "，请及时充电", icon: "battery.25percent")
+    }
+  }
+  #endif
+
+  private func notify(_ title: String, icon: String) {
+    if local {
+      let center = UNUserNotificationCenter.current()
+      center.delegate = self
+      let content = UNMutableNotificationContent()
+      content.title = "NearDesk"
+      content.body = title
+      content.sound = .default
+      center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) {
+        error in
+        if error != nil {
+          DispatchQueue.main.async { self.permissionNote = "本机通知未送达，请检查系统通知权限。" }
+        }
+      }
+    }
+    let bark = Bark.shared
+    if bark.enabled && bark.configured { bark.send(ScreenNotice(reminder: title)) }
+    #if DESK_LINK
+      MacRelay.shared.reminder(title, icon: icon)
+      #if CLOUD_PUSH
+        if defaults.bool(forKey: "phoneLink") && !bark.enabled { AlertFeed.remind(title) }
+      #endif
+    #endif
+  }
+}
+
+private struct ReminderSettings: View {
+  @ObservedObject private var reminders = DeskReminders.shared
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  #if DESK_LINK
+    @AppStorage("phoneLink") private var phoneLink = false
+  #endif
+
+  var body: some View {
+    DeskCard("工位提醒", tone: Paper.lime) {
+      DeskChoices(title: "久坐提醒", icon: "figure.stand", values: [0, 60, 90, 120],
+        selection: $reminders.sitMinutes) { $0 == 0 ? "关闭" : "\($0) 分钟" }
+      if reminders.sitMinutes > 0 {
+        Text("连续在座时提醒一次，离座后重新计时。")
+          .font(.callout).foregroundStyle(.secondary)
+          .transition(.opacity)
+      }
+      Divider()
+      Toggle(isOn: $reminders.awayUnlockAlert) {
+        Label("离座后 Mac 解锁", systemImage: "lock.trianglebadge.exclamationmark")
+      }
+      if reminders.awayUnlockAlert {
+        Text("仅在手机仍离座时提醒。已授权的 Face ID 解锁不提醒。")
+          .font(.callout).foregroundStyle(.secondary)
+          .transition(.opacity)
+      }
+      #if DESK_LINK
+        Divider()
+        Toggle(isOn: $reminders.lowBatteryAlert) {
+          Label("鼠标或键盘电量低于 20%", systemImage: "battery.25percent")
+        }.disabled(!phoneLink)
+        if !phoneLink {
+          Text("开启 iPhone 联动后可读取外设电量。").font(.callout).foregroundStyle(.secondary)
+        }
+      #endif
+      Divider()
+      Toggle(isOn: Binding(get: { reminders.local }, set: reminders.setLocal)) {
+        Label("在 Mac 上通知", systemImage: "bell")
+      }.disabled(reminders.requesting)
+      if !reminders.permissionNote.isEmpty {
+        Text(reminders.permissionNote).font(.callout).foregroundStyle(.secondary)
+      }
+      #if DESK_LINK
+        Text("可通过 Mac 通知或 Bark 接收。未开启 Bark 时，也可通过 iPhone 原生通知在同步后接收。")
+          .font(.callout).foregroundStyle(.secondary)
+      #else
+        Text("请开启 Mac 通知或 Bark 接收提醒。").font(.callout).foregroundStyle(.secondary)
+      #endif
+    }
+    .animation(reduced ? nil : .smooth(duration: 0.2), value: reminders.sitMinutes)
+    .animation(reduced ? nil : .smooth(duration: 0.2), value: reminders.awayUnlockAlert)
+  }
+}
+
 struct BarkSettings: View {
   @ObservedObject private var bark = Bark.shared
   @State private var key = ""
@@ -113,6 +289,7 @@ struct BarkSettings: View {
   @Environment(\.accessibilityReduceMotion) var reduced
   var body: some View {
     DeskPage {
+      ReminderSettings()
       DeskCard(tone:Paper.lime) {
         HStack(spacing: 12) {
           DeskBadge(symbol: "iphone.radiowaves.left.and.right")

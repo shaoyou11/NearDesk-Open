@@ -83,6 +83,10 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     case .sleepAfterLock(let on): d.sleepAfterLock = on
     case .ignoreWeakRebound(let on): d.ignoreWeakRebound = on
     case .smartReturn(let on): d.smartReturn = on
+    case .sitMinutes(let v): d.sitMinutes = v
+    case .awayUnlockAlert(let on): d.awayUnlockAlert = on
+    case .lowBatteryAlert(let on): d.lowBatteryAlert = on
+    case .pauseMinutes: break
     default: break
     }
     return d
@@ -227,6 +231,27 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
   func refresh() {
     poll(force: true)
   }
+  // Retain only a continuous sequence from overlapping snapshots, never bridge a gap.
+  private var history = [UUID: [Moment]]()
+  private func withHistory(_ snapshot: Desk) -> Desk {
+    guard let oldest = snapshot.events.last else { return snapshot }
+    let file = URL.applicationSupportDirectory.appending(path: "history-\(snapshot.id).json")
+    if history[snapshot.id] == nil, let data = try? Data(contentsOf: file) {
+      history[snapshot.id] = try? JSONDecoder().decode([Moment].self, from: data)
+    }
+    let old = history[snapshot.id] ?? []
+    var desk = snapshot
+    if let overlap = old.firstIndex(where: { $0.id == oldest.id }) {
+      let limit = snapshot.stamp.addingTimeInterval(-95 * 86400)
+      desk.events += old.dropFirst(overlap + 1).prefix(6000).prefix { $0.date >= limit }
+    }
+    if desk.events != old, (old.first?.date ?? .distantPast) <= snapshot.events[0].date {
+      history[snapshot.id] = desk.events
+      try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? JSONEncoder().encode(desk.events).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    return desk
+  }
   func read() {
     let fresh = Sync.cloud.dictionaryRepresentation.keys.filter { $0.hasPrefix("desk.") }.compactMap
     { key -> Desk? in
@@ -245,9 +270,20 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
         }
       }
       return d
-    }.sorted { $0.id.uuidString < $1.id.uuidString }
+    }.sorted { $0.id.uuidString < $1.id.uuidString }.map { withHistory($0) }
     for d in fresh {
       #if !CLOUD_PUSH
+        if native && !(d.bark && d.ready) {
+          let key = "alerts." + d.id.uuidString
+          var seen = UserDefaults.standard.stringArray(forKey: key) ?? []
+          for event in d.events.prefix(40).reversed() where
+            ["figure.stand", "lock.trianglebadge.exclamationmark", "battery.25percent"].contains(event.icon)
+              && (0...120).contains(Date().timeIntervalSince(event.date)) && !seen.contains(event.id.uuidString) {
+            seen.append(event.id.uuidString)
+            UserDefaults.standard.set(Array(seen.suffix(40)), forKey: key)
+            Notices.show(d.name + " · " + event.title)
+          }
+        }
         if native, let old = devices.first(where: { $0.id == d.id }), old.lit != d.lit,
           d.stamp > old.stamp
         {

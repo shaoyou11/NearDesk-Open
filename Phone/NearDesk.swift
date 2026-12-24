@@ -78,6 +78,15 @@ struct Connected: View {
   @Namespace var settingsZoom
   @Namespace private var receiptZoom
   @State private var selectedEvent: Moment?
+  @State private var classicEvent: Moment?
+  private func syncWidgetMouse() {
+    let key = "widgetMouse." + d.id.uuidString
+    let name = UserDefaults.standard.string(forKey: "preferredModel." + d.id.uuidString + ".mouse-") ?? "MX Vertical"
+    if Sync.cloud.string(forKey: key) != name {
+      Sync.cloud.set(name, forKey: key)
+      WidgetCenter.shared.reloadTimelines(ofKind: "DeskStatus")
+    }
+  }
   @State private var homeHeight: CGFloat = 0
   @State private var historyTop: CGFloat = 0
   // Reserve the dock, its inset and a small gap above the last row.
@@ -171,6 +180,29 @@ struct Connected: View {
         if appPhase == .active && !d.recent { beginRefresh() }
       }
       .task(id: requestStamp) { await awaitSnapshot() }
+      .sheet(item: $classicEvent) { event in
+        NavigationStack {
+          List {
+            LabeledContent("动态", value: event.activityTitle)
+            LabeledContent("设备", value: d.name)
+            LabeledContent("时间", value: china(event.date, "MM-dd HH:mm:ss"))
+            if let timing = event.timing { TimingDetails(timing: timing, event: event) }
+          }.navigationTitle("动态详情").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) {
+              Button("返回", systemImage: "arrow.left") { classicEvent = nil }
+            } }
+        }.presentationDetents([.medium, .large]).tint(tint)
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        syncWidgetMouse()
+      }
+      .onChange(of: d.id, initial: true) { syncWidgetMouse() }
+      .onChange(of: classic, initial: true) {
+        if Sync.cloud.bool(forKey: "widgetClassic") != classic {
+          Sync.cloud.set(classic, forKey: "widgetClassic")
+          WidgetCenter.shared.reloadTimelines(ofKind: "DeskStatus")
+        }
+      }
       .onChange(of: classic) {
         folded = false
         settingsRoute = nil
@@ -689,11 +721,11 @@ private struct HistoryCalendar: View {
       if months.indices.contains(index) {
         let month = months[index]
         let dates = Set(days.filter { c.isDate($0, equalTo: month, toGranularity: .month) })
-        let total = dates.reduce(0.0) { $0 + DeskDay(d, on: $1).total }
+        let report = ReportPeriod(d, date: month, mode: .month)
         HStack(spacing: 4) {
           VStack(alignment: .leading, spacing: 14) {
             Text(china(month, "M 月") + "累计在座").font(.subheadline)
-            Text(DeskDay.duration(total)).font(.system(size: 25, weight: .semibold)).monospacedDigit()
+            Text(DeskDay.duration(report.total)).font(.system(size: 25, weight: .semibold)).monospacedDigit()
               .minimumScaleFactor(0.5).lineLimit(1).contentTransition(.numericText())
             Text("\(dates.count) 天有记录").font(.footnote)
           }
@@ -710,7 +742,9 @@ private struct HistoryCalendar: View {
             arrow(-1, index, months)
             arrow(1, index, months)
           }
-          grid(month, dates: dates).id(month).transition(.opacity)
+          MonthHeatmap(report: report, accent: JournalDates.blue,
+                       selected: all ? nil : focus, available: dates) { choose(SecurityPlan.key($0)) }
+            .id(month).transition(quiet ? .identity : .opacity)
         }.padding(16).background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 26))
           .gesture(DragGesture(minimumDistance: 36).onEnded { value in
             let dx = value.translation.width
@@ -719,7 +753,7 @@ private struct HistoryCalendar: View {
           })
           .sensoryFeedback(.selection, trigger: visibleMonth) { _, _ in haptics }
         HStack {
-          Text("有标记的日期包含工位记录").foregroundStyle(.secondary)
+          Text("颜色越深，在座越久").foregroundStyle(.secondary)
           Spacer()
           Button { choose("") } label: {
             HStack {
@@ -746,34 +780,23 @@ private struct HistoryCalendar: View {
     }.accessibilityLabel(step < 0 ? "上一个有记录的月份" : "下一个有记录的月份")
       .disabled(!enabled).opacity(enabled ? 1 : 0.3)
   }
+}
 
-  private func grid(_ month: Date, dates: Set<Date>) -> some View {
-    let offset = (c.component(.weekday, from: month) + 5) % 7
-    let count = c.range(of: .day, in: .month, for: month)?.count ?? 0
-    return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 1) {
-      ForEach(Array("一二三四五六日"), id: \.self) { name in
-        Text(String(name)).font(.caption).foregroundStyle(.secondary).frame(height: 40)
+private struct TimingDetails: View {
+  let timing: DeskTiming
+  let event: Moment
+  var body: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      LabeledContent(event.title == "Mac 已解锁" ? "亮屏到解锁" : "末次近距信号到锁定",
+        value: String(format: "%.2f 秒", timing.finished.timeIntervalSince(timing.started)))
+        .font(.subheadline.weight(.semibold))
+      Text(china(timing.started, "HH:mm:ss.SSS") + " → " + china(timing.finished, "HH:mm:ss.SSS"))
+        .foregroundStyle(.secondary)
+      Text(timing.reason)
+      if event.title == "Mac 已解锁" {
+        Label(timing.boosted ? "智能加速已生效" : "未使用加速采样", systemImage: "bolt.shield")
       }
-      ForEach(0..<42, id: \.self) { i in
-        let n = i - offset
-        if n >= 0, n < count, let date = c.date(byAdding: .day, value: n, to: month) {
-          let active = !all && date == focus
-          let available = dates.contains(date)
-          Button { choose(SecurityPlan.key(date)) } label: {
-            Text(String(n + 1)).font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
-              .foregroundStyle(active ? Color.white : available ? Color.primary : .secondary.opacity(0.42))
-              .frame(maxWidth: .infinity, minHeight: 44)
-              .background(Circle().fill(active ? JournalDates.ink : Color.clear))
-              .overlay(alignment: .bottom) {
-                if available {
-                  Capsule().fill(active ? Color.green : sea).frame(width: 14, height: 3).padding(.bottom, 5)
-                }
-              }.contentShape(Rectangle())
-          }.disabled(!available).accessibilityLabel(china(date, "M月d日"))
-            .accessibilityAddTraits(active ? .isSelected : [])
-        } else { Color.clear.frame(height: 44) }
-      }
-    }
+    }.font(.footnote).monospacedDigit().padding(.vertical, 8)
   }
 }
 
@@ -814,6 +837,10 @@ struct JournalReceipt: View {
           }.frame(height: 16).offset(y: 6)
         }
       VStack(spacing: 0) {
+        if let t = event.timing {
+          TimingDetails(timing: t, event: event).padding(12)
+            .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
+        }
         row("desktopcomputer", "设备", d.name)
         row("sun.max", "屏幕", screen)
         if let prior = preceding.first {
@@ -1276,7 +1303,12 @@ extension Connected {
   func classicRows(_ list: [Moment], compact: Bool = false) -> some View {
     VStack(spacing: 0) {
       if list.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
-      ForEach(list) { e in ClassicEventRow(event: e, last: list.last?.id == e.id, compact: compact, extraHeight: compact ? extraRowHeight(list.count) : 0) }
+      ForEach(list) { e in
+        Button { classicEvent = e } label: {
+          ClassicEventRow(event: e, last: list.last?.id == e.id, compact: compact,
+            extraHeight: compact ? extraRowHeight(list.count) : 0).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }
     }.padding(.horizontal, 6).slab(8)
   }
   var classicHistory: some View {
@@ -1319,7 +1351,7 @@ extension Connected {
         }.buttonStyle(Press()).foregroundStyle(tint).disabled(days.isEmpty)
           .accessibilityValue("\(list.count) 条记录")
           .popover(isPresented: $showCalendar, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            ClassicHistoryCalendar(days: days, selected: selected, tint: tint) { day in
+            ClassicHistoryCalendar(d: d, days: days, selected: selected, tint: tint) { day in
               historyDay = day
               showCalendar = false
             }
@@ -1347,12 +1379,12 @@ extension Connected {
 
 
 private struct ClassicHistoryCalendar: View {
+  let d: Desk
   let days: Set<Date>
   let selected: String?
   let tint: Color
   let choose: (String?) -> Void
   @State private var visibleMonth: Date?
-  @Environment(\.accessibilityReduceMotion) private var quiet
   private static let calendar: Calendar = {
     var c = Calendar(identifier: .gregorian)
     c.timeZone = TimeZone(identifier: "Asia/Shanghai")!
@@ -1368,8 +1400,6 @@ private struct ClassicHistoryCalendar: View {
       ?? months.firstIndex { c.isDate($0, equalTo: initial, toGranularity: .month) } ?? 0
     if months.indices.contains(index) {
       let month = months[index]
-      let offset = (c.component(.weekday, from: month) + 5) % 7
-      let count = c.range(of: .day, in: .month, for: month)?.count ?? 0
       VStack(spacing: 4) {
         HStack {
           arrow(-1, index, months)
@@ -1378,25 +1408,9 @@ private struct ClassicHistoryCalendar: View {
           Spacer()
           arrow(1, index, months)
         }
-        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-          GridRow {
-            ForEach(Array("一二三四五六日"), id: \.self) { name in
-              Text(String(name)).font(.caption).foregroundStyle(.secondary).frame(height: 24)
-            }
-          }
-          ForEach(0..<6, id: \.self) { row in
-            GridRow {
-              ForEach(0..<7, id: \.self) { column in
-                let n = row * 7 + column - offset
-                if n >= 0, n < count, let date = c.date(byAdding: .day, value: n, to: month) {
-                  cell(date, number: n + 1)
-                } else {
-                  Color.clear.frame(maxWidth: .infinity).frame(height: 38)
-                }
-              }
-            }
-          }
-        }.animation(quiet ? nil : .easeOut(duration: 0.16), value: month)
+        MonthHeatmap(report: ReportPeriod(d, date: month, mode: .month),
+                     accent: tint, selected: days.first { SecurityPlan.key($0) == selected },
+                     available: days, compact: true) { choose(SecurityPlan.key($0)) }
         Button { choose(nil) } label: {
           HStack {
             Image(systemName: "calendar").foregroundStyle(tint)
@@ -1422,20 +1436,6 @@ private struct ClassicHistoryCalendar: View {
         .foregroundStyle(tint).frame(width: 44, height: 44).contentShape(Rectangle())
     }.accessibilityLabel(step < 0 ? "上一个有记录的月份" : "下一个有记录的月份")
       .disabled(!months.indices.contains(target)).opacity(months.indices.contains(target) ? 1 : 0.25)
-  }
-
-  private func cell(_ date: Date, number: Int) -> some View {
-    let key = SecurityPlan.key(date)
-    let active = selected == key
-    let available = days.contains(date)
-    return Button { choose(key) } label: {
-      Text(String(number)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        .foregroundStyle(active ? Color.white : available ? tint : Color.secondary.opacity(0.5))
-        .frame(maxWidth: .infinity).frame(height: 38)
-        .background(Circle().fill(tint.opacity(active ? 1 : available ? 0.1 : 0)).padding(2))
-        .contentShape(Rectangle())
-    }.disabled(!available).accessibilityLabel(china(date, "M月d日"))
-      .accessibilityAddTraits(active ? .isSelected : [])
   }
 }
 

@@ -24,6 +24,13 @@
         _ = try await db.save(subscription)
       }
     #else
+      static func remind(_ title: String) {
+        let record = CKRecord(recordType: "DeskAlert")
+        record["message"] = title
+        db.save(record) { _, error in
+          if error != nil { NSLog("NearDesk 工位提醒同步失败") }
+        }
+      }
       static func publish(_ name: String, _ lit: Bool) {
         let record = CKRecord(recordType: "DeskAlert")
         let f = DateFormatter()

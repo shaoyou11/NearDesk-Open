@@ -8,6 +8,7 @@ struct Options: Codable, Equatable {
   var symbol = "自动"
   var lossConfirmation: Int?
   var sleepAfterLock: Bool?
+  var resumeAt: Date?
   var ignoreWeakRebound: Bool?
   var filtersRebound: Bool { ignoreWeakRebound ?? true }
   var lossSeconds: Int { lossConfirmation == 6 ? 6 : 3 }
@@ -39,9 +40,21 @@ final class Preferences: ObservableObject {
   {
     didSet {
       guard options != oldValue else { return }
+      if options.enabled { options.resumeAt = nil }
       Self.defaults.set(try? JSONEncoder().encode(options), forKey: "rules")
       changed?(oldValue)
     }
+  }
+  var pauseUntil: Date? { options.enabled ? nil : options.resumeAt }
+  func pauseFor(_ minutes: Int) {
+    guard [0, 15, 30, 60].contains(minutes), options.enabled || pauseUntil != nil else { return }
+    var next = options
+    next.resumeAt = minutes == 0 ? nil : Date().addingTimeInterval(Double(minutes * 60))
+    next.enabled = minutes == 0
+    options = next
+  }
+  func resumeIfDue(_ now: Date) {
+    if let due = pauseUntil, due <= now { pauseFor(0) }
   }
   @Published var entries =
     (try? JSONDecoder().decode([Entry].self, from: defaults.data(forKey: "events") ?? Data())) ?? []

@@ -16,6 +16,18 @@ extension DeskDay.Span {
   var duration: TimeInterval { end.timeIntervalSince(start) }
 }
 
+enum ReportMode: Int, CaseIterable {
+  case day, week, month
+
+  var title: String {
+    switch self {
+    case .day: return "日报"
+    case .week: return "周报"
+    case .month: return "月报"
+    }
+  }
+}
+
 struct ReportPeriod {
   static let calendar: Calendar = {
     var c = Calendar(identifier: .gregorian)
@@ -28,6 +40,11 @@ struct ReportPeriod {
       calendar.date(byAdding: .day, value: $0 - offset, to: calendar.startOfDay(for: date))!
     }
   }
+  static func month(_ date: Date) -> [Date] {
+    let start = calendar.dateInterval(of: .month, for: date)!.start
+    let count = calendar.range(of: .day, in: .month, for: start)!.count
+    return (0..<count).map { calendar.date(byAdding: .day, value: $0, to: start)! }
+  }
   struct Day: Identifiable {
     let id: Date
     let data: DeskDay
@@ -36,17 +53,36 @@ struct ReportPeriod {
   }
   let days: [Day]
   let focus: Date
-  let weekly: Bool
+  let mode: ReportMode
+  var weekly: Bool { mode == .week }
   let cutoff: Date
   var today: Day { days.first { $0.id == focus }! }
   var recorded: [Day] { days.filter { $0.data.total > 0 } }
   var total: TimeInterval { days.reduce(0) { $0 + $1.data.total } }
   var departures: Int { days.reduce(0) { $0 + $1.data.departures } }
   var longest: Day? { recorded.max { $0.data.total < $1.data.total } }
+  var longestSession: DeskDay.Span? {
+    // DeskDay splits sessions at midnight. Join adjacent slices only within this period.
+    var best: DeskDay.Span?
+    var last: DeskDay.Span?
+    for day in days {
+      for span in day.data.sessions {
+        let start = last?.end == span.start && span.start == day.id ? last?.start : nil
+        let session = DeskDay.Span(start: start ?? span.start, end: span.end, seated: true)
+        if session.duration > (best?.duration ?? 0) { best = session }
+        last = session
+      }
+    }
+    return best
+  }
   var average: TimeInterval { total / Double(max(1, recorded.count)) }
   var end: Date { min(cutoff, Self.calendar.date(byAdding: .day, value: 1, to: days.last!.id)!) }
   init(_ desk: Desk, date: Date, weekly: Bool, now: Date = Date()) {
-    self.weekly = weekly
+    self.init(desk, date: date, mode: weekly ? .week : .day, now: now)
+  }
+
+  init(_ desk: Desk, date: Date, mode: ReportMode, now: Date = Date()) {
+    self.mode = mode
     let start = Self.calendar.startOfDay(for: date)
     focus = start
     let until = min(desk.stamp, now)
@@ -54,7 +90,13 @@ struct ReportPeriod {
     let events = Dictionary(grouping: desk.events.filter { $0.date <= until }) {
       Self.calendar.startOfDay(for: $0.date)
     }
-    days = (weekly ? Self.week(start) : [start]).map { day in
+    let dates: [Date]
+    switch mode {
+    case .day: dates = [start]
+    case .week: dates = Self.week(start)
+    case .month: dates = Self.month(start)
+    }
+    days = dates.map { day in
       let rows = events[day] ?? []
       // Count confirmed state changes, not command receipts.
       return Day(

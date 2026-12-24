@@ -92,6 +92,7 @@
           guard self.defaults.bool(forKey: "phoneLink") else { return }
           var updated = snapshot
           let current = snapshot.batteries ?? []
+          DeskReminders.shared.batteries(current)
           let saved = self.latestVitals?.batteries ?? []
           let cacheKey = "lastAccessoryCharge." + self.desk.id.uuidString
           let local = self.defaults.data(forKey: cacheKey).flatMap {
@@ -311,6 +312,15 @@
       case .sleepAfterLock(let on): app.prefs.options.sleepAfterLock = on
       case .ignoreWeakRebound(let on): app.prefs.options.ignoreWeakRebound = on
       case .smartReturn(let on): app.prefs.options.smartReturn = on
+      case .pauseMinutes(let m):
+        guard app.prefs.pauseUntil != nil || (m > 0 && app.prefs.options.enabled) else {
+          desk.rejection = "请在 Mac 上检查工位感知状态"
+          return
+        }
+        app.prefs.pauseFor(m)
+      case .sitMinutes(let m): DeskReminders.shared.sitMinutes = m
+      case .awayUnlockAlert(let on): DeskReminders.shared.awayUnlockAlert = on
+      case .lowBatteryAlert(let on): DeskReminders.shared.lowBatteryAlert = on
       case .bark, .pushWake, .pushSleep:
         guard bark.configured else {
           desk.rejection = "请先在 Mac 配置 Bark"
@@ -396,6 +406,12 @@
     private var route = ""
     private var published = Date.distantPast
     private var manual = Date.distantPast
+    func reminder(_ title: String, icon: String) {
+      guard defaults.bool(forKey: "phoneLink"), since != nil else { return }
+      desk.events.insert(Moment(title: title, icon: icon), at: 0)
+      desk.events = Array(desk.events.prefix(400))
+      forceSync = true
+    }
     private var forceSync = false
     private var queued = false
     private var activeConnections = 0
@@ -543,7 +559,8 @@
             guard e.text.hasPrefix("系统报告亮屏 ·") else { return nil }
             label = ("屏幕亮起", "sun.max.fill")
           }
-          return Moment(id: e.id, date: e.date, title: label.0, icon: label.1)
+          return Moment(id: e.id, date: e.date, title: label.0, icon: label.1,
+            timing: SignalTrace.shared.timing(for: label.0, at: e.date))
         }
         desk.events = Array((prior + older).prefix(400))
       }
@@ -671,6 +688,17 @@
         dirty = true
       }
       // Keep local telemetry on its original cadence. Only publish periodic snapshots here.
+      for i in 0..<min(10, desk.events.count) where desk.events[i].timing == nil {
+        let event = desk.events[i]
+        if let timing = SignalTrace.shared.timing(for: event.title, at: event.date) {
+          desk.events[i].timing = timing
+          dirty = true
+        }
+      }
+      let reminders = DeskReminders.shared
+      if desk.pauseUntil != p.pauseUntil || desk.timedPause != true ||
+         desk.sitMinutes != reminders.sitMinutes || desk.awayUnlockAlert != reminders.awayUnlockAlert ||
+         desk.lowBatteryAlert != reminders.lowBatteryAlert { dirty = true }
       let resting = secure && !lit && p.state == "已离开"
       let changed = dirty || desk.connected != connected || desk.grace != p.options.nearby
           || desk.delay != p.options.delay || desk.idle != p.options.idle
@@ -685,6 +713,12 @@
       guard publish || local != nil else { return }
       desk.restingSync = resting
       desk.vitals = latestVitals
+      desk.advice = SignalTrace.shared.advice(o)
+      desk.timedPause = true
+      desk.pauseUntil = p.pauseUntil
+      desk.sitMinutes = reminders.sitMinutes
+      desk.awayUnlockAlert = reminders.awayUnlockAlert
+      desk.lowBatteryAlert = reminders.lowBatteryAlert
       desk.rules = rules
       let points = p.lastTrace.isEmpty ? (desk.hardware?.points ?? []) : p.lastTrace.suffix(61).map {
         Reading(id: $0.id, value: $0.value)

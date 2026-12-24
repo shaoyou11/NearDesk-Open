@@ -42,6 +42,7 @@ struct ReportEntry: View {
 private let reportGreen = Journal.paper(0x146C54, 0x99EACA)
 private let reportFill = Color(red: 0.08, green: 0.42, blue: 0.33)
 private func periodLabel(_ r: ReportPeriod) -> String {
+  if r.mode == .month { return china(r.focus, "yyyy 年 M 月") }
   let year = china(r.focus, "yyyy") != china(Date(), "yyyy")
   let fmt = year ? "yyyy 年 M 月 d 日" : "M 月 d 日"
   if !r.weekly { return china(r.focus, fmt + " · EEEE") }
@@ -58,7 +59,8 @@ private struct ReportScreen: View {
   let haptics: Bool
   let viewEvents: (Date) -> Void
   @State private var focus: Date
-  @State private var weekly = false
+  @State private var mode: ReportMode = .day
+  private var weekly: Bool { mode == .week }
   @State private var preview = false
   @State private var details = false
   @State private var calendar = false
@@ -89,18 +91,18 @@ private struct ReportScreen: View {
     return min(
       today, ReportPeriod.calendar.startOfDay(for: desk.events.map(\.date).min() ?? today))...today
   }
-  private func select(_ date: Date, week: Bool) {
-    forward = week != weekly ? week : date > focus
+  private func select(_ date: Date, mode next: ReportMode) {
+    forward = next != mode ? next.rawValue > mode.rawValue : date > focus
     withAnimation(motion) {
-      weekly = week
+      mode = next
       focus = min(
         range.upperBound, max(range.lowerBound, ReportPeriod.calendar.startOfDay(for: date)))
     }
   }
   private func shift(_ delta: Int) {
     let date = ReportPeriod.calendar.date(
-      byAdding: .day, value: delta * (weekly ? 7 : 1), to: focus)!
-    select(date, week: weekly)
+      byAdding: mode == .month ? .month : .day, value: delta * (weekly ? 7 : 1), to: focus)!
+    select(date, mode: mode)
   }
   private func arrow(_ r: ReportPeriod, _ delta: Int) -> some View {
     let disabled =
@@ -110,30 +112,30 @@ private struct ReportScreen: View {
     } label: {
       Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").frame(width: 44, height: 44)
     }.disabled(disabled).opacity(disabled ? 0.28 : 1).accessibilityLabel(
-      (delta < 0 ? "上一" : "下一") + (weekly ? "周" : "天"))
+      (delta < 0 ? "上一" : "下一") + (mode == .month ? "月" : weekly ? "周" : "天"))
   }
   var body: some View {
-    let r = ReportPeriod(desk, date: focus, weekly: weekly)
+    let r = ReportPeriod(desk, date: focus, mode: mode)
     NavigationStack {
       ScrollView {
         VStack(spacing: 14) {
           HStack(spacing: 0) {
-            ForEach([false, true], id: \.self) { week in
+            ForEach(ReportMode.allCases, id: \.self) { item in
               Button {
-                select(focus, week: week)
+                select(focus, mode: item)
               } label: {
-                Text(week ? "周报" : "日报").font(.subheadline.weight(.semibold))
+                Text(item.title).font(.subheadline.weight(.semibold))
                   .foregroundStyle(
-                    weekly == week ? (classic ? accent : Color.white) : Color.secondary
+                    mode == item ? (classic ? accent : Color.white) : Color.secondary
                   )
                   .frame(maxWidth: .infinity, minHeight: 39).contentShape(Capsule())
                   .background {
-                    if weekly == week {
+                    if mode == item {
                       Capsule().fill(classic ? card : reportFill).matchedGeometryEffect(
                         id: "mode", in: selector)
                     }
                   }
-              }.buttonStyle(Press()).accessibilityAddTraits(weekly == week ? .isSelected : [])
+              }.buttonStyle(Press()).accessibilityAddTraits(mode == item ? .isSelected : [])
             }
           }.padding(4).background(Journal.ink.opacity(0.06), in: Capsule())
           HStack {
@@ -148,7 +150,7 @@ private struct ReportScreen: View {
                   selection: Binding(
                     get: { focus },
                     set: {
-                      select($0, week: weekly)
+                      select($0, mode: mode)
                       calendar = false
                     }), in: range, displayedComponents: .date
                 )
@@ -175,8 +177,10 @@ private struct ReportScreen: View {
                   if dx < 0 && r.days.last!.id < range.upperBound { shift(1) }
                   if dx > 0 && r.days[0].id > range.lowerBound { shift(-1) }
                 })
-            breakdown(r)
-              .id(r.days[0].id.description + String(weekly))
+            Group {
+              if mode == .month { monthlyBreakdown(r) } else { breakdown(r) }
+            }
+              .id(r.days[0].id.description + String(mode.rawValue))
               .transition(
                 quiet
                   ? .identity
@@ -214,29 +218,30 @@ private struct ReportScreen: View {
         }
     }.tint(accent)
       .sensoryFeedback(.selection, trigger: focus) { _, _ in haptics }
-      .sensoryFeedback(.selection, trigger: weekly) { _, _ in haptics }
+      .sensoryFeedback(.selection, trigger: mode) { _, _ in haptics }
   }
 
   private func summary(_ r: ReportPeriod) -> some View {
     let current = r.days.contains { $0.id == range.upperBound }
-    let title = weekly ? (current ? "本周" : "全周") : (current ? "今日" : "当日")
+    let title = mode == .month ? (current ? "本月" : "当月")
+      : weekly ? (current ? "本周" : "全周") : (current ? "今日" : "当日")
     return HStack(spacing: 2) {
       VStack(alignment: .leading, spacing: 9) {
         Text(title + "累计在座").font(.subheadline.weight(.medium))
         Text(DeskDay.duration(r.total)).font(.system(size: 30, weight: .bold))
           .contentTransition(.numericText()).monospacedDigit()
         Text(
-          weekly
+          mode != .day
             ? "已记录 \(r.recorded.count) 天 · 日均 " + DeskDay.duration(r.average)
             : "首次到岗 " + (r.today.data.arrival.map { china($0) } ?? "—") + " · 离开 \(r.departures) 次"
         )
         .font(.footnote.weight(.medium))
       }.lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
-      Image("JournalChair").resizable().scaledToFit().frame(width: 94, height: 100)
+      Image(mode == .month ? "JournalCalendar" : "JournalChair").resizable().scaledToFit().frame(width: 94, height: 100)
         .accessibilityHidden(true)
     }.padding(18).frame(minHeight: 145)
       .background(
-        classic ? card : weekly ? Journal.lime : Journal.orange,
+        classic ? card : mode == .month ? Journal.sky : weekly ? Journal.lime : Journal.orange,
         in: RoundedRectangle(cornerRadius: 24))
   }
 
@@ -248,6 +253,59 @@ private struct ReportScreen: View {
     }.lineLimit(1).padding(14).frame(maxWidth: .infinity, alignment: .leading)
       .background(classic ? card : color, in: RoundedRectangle(cornerRadius: 20))
   }
+  private func monthlyBreakdown(_ r: ReportPeriod) -> some View {
+    let prior = ReportPeriod.calendar.date(byAdding: .month, value: -1, to: r.days[0].id)!
+    let previous = ReportPeriod(desk, date: prior, mode: .month)
+    return VStack(spacing: 14) {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          Text("每日在座").font(.headline)
+          Spacer()
+          Text("点按日期查看日报").font(.caption).foregroundStyle(.secondary)
+        }
+        MonthHeatmap(report: r, accent: accent) { select($0, mode: .day) }
+      }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 22))
+      if let longest = r.longestSession {
+        HStack(spacing: 12) {
+          stat("最长连续在座", DeskDay.duration(longest.duration),
+               china(longest.start, "M 月 d 日 EEE"), Journal.mint)
+          stat("离开次数", "\(r.departures) 次",
+               "累计 " + DeskDay.duration(r.days.reduce(0) { $0 + $1.data.awayTime }), Journal.lavender)
+        }
+      }
+      VStack(alignment: .leading, spacing: 12) {
+        Text("月度对比").font(.headline)
+        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 10) {
+          GridRow {
+            Text("月份")
+            Text("记录天数").frame(maxWidth: .infinity, alignment: .trailing)
+            Text("累计在座").frame(maxWidth: .infinity, alignment: .trailing)
+            Text("日均在座").frame(maxWidth: .infinity, alignment: .trailing)
+          }.font(.caption).foregroundStyle(.secondary)
+          comparisonRow(r)
+          comparisonRow(previous)
+        }.font(.footnote.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+        Text("仅统计已同步的在座记录。日均按有在座记录的天数计算。")
+          .font(.caption).foregroundStyle(.secondary)
+      }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 22))
+    }
+  }
+
+  private func comparisonRow(_ period: ReportPeriod) -> some View {
+    let empty = period.recorded.isEmpty
+    func duration(_ seconds: Double) -> String {
+      if empty { return "—" }
+      let minutes = Int(seconds / 60)
+      return minutes == 0 ? "不足 1 分" : "\(minutes / 60)时\(minutes % 60)分"
+    }
+    return GridRow {
+      Text(china(period.focus, "M 月"))
+      Text(empty ? "暂无记录" : "\(period.recorded.count) 天").frame(maxWidth: .infinity, alignment: .trailing)
+      Text(duration(period.total)).frame(maxWidth: .infinity, alignment: .trailing)
+      Text(duration(period.average)).frame(maxWidth: .infinity, alignment: .trailing)
+    }
+  }
+
   private func breakdown(_ r: ReportPeriod) -> some View {
     let day = r.today.data
     return VStack(spacing: 14) {
@@ -263,7 +321,7 @@ private struct ReportScreen: View {
           }
         }.font(.footnote)
         if weekly {
-          ReportBars(report: r, highlight: accent) { select($0, week: false) }
+          ReportBars(report: r, highlight: accent) { select($0, mode: .day) }
         } else {
           ReportLine(day: day, color: accent, labels: true)
           HStack {
@@ -314,7 +372,7 @@ private struct ReportScreen: View {
               ForEach(r.days) { day in
                 Button {
                   details = false
-                  select(day.id, week: false)
+                  select(day.id, mode: .day)
                 } label: {
                   HStack {
                     Text(china(day.id, "M 月 d 日 EEE"))
@@ -329,7 +387,7 @@ private struct ReportScreen: View {
         }
       } else {
         Button {
-          select(focus, week: true)
+          select(focus, mode: .week)
         } label: {
           footer("查看本周报告  ›")
         }.buttonStyle(Press())
@@ -429,7 +487,7 @@ private struct ReportCard: View {
       HStack {
         Text("NearDesk").font(.title3.bold())
         Spacer()
-        Text(r.weekly ? "工位周报" : "工位日报").font(.subheadline.weight(.semibold))
+        Text("工位" + r.mode.title).font(.subheadline.weight(.semibold))
       }.padding(.horizontal, 10).frame(height: 42)
       VStack(alignment: .leading, spacing: 14) {
         Text(periodLabel(r)).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
@@ -437,18 +495,31 @@ private struct ReportCard: View {
           VStack(alignment: .leading, spacing: 10) {
             Text(DeskDay.duration(r.total)).font(.system(size: 27, weight: .bold)).lineLimit(1)
               .minimumScaleFactor(0.7)
-            Text(r.weekly ? "全周累计在座" : "当日累计在座").font(.subheadline.bold()).foregroundStyle(
+            Text(r.mode == .month ? "当月累计在座" : r.weekly ? "全周累计在座" : "当日累计在座").font(.subheadline.bold()).foregroundStyle(
               reportFill)
           }
           Spacer(minLength: 0)
-          Image("JournalChair").resizable().scaledToFit().frame(width: 99, height: 99)
+          Image(r.mode == .month ? "JournalCalendar" : "JournalChair").resizable().scaledToFit().frame(width: 99, height: 99)
         }
       }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(
-          classic ? Color.white : r.weekly ? Journal.lime : Journal.orange,
+          classic ? Color.white : r.mode == .month ? Journal.sky : r.weekly ? Journal.lime : Journal.orange,
           in: RoundedRectangle(cornerRadius: 22))
       VStack(spacing: 13) {
-        if r.weekly {
+        if r.mode == .month {
+          HStack {
+            Text("每日在座").bold()
+            Spacer()
+            Text("日均 " + DeskDay.duration(r.average))
+          }
+          MonthHeatmap(report: r, accent: reportFill, compact: true)
+          Divider()
+          HStack {
+            Text("最长连续在座")
+            Spacer()
+            Text(DeskDay.duration(r.longestSession?.duration ?? 0)).bold()
+          }
+        } else if r.weekly {
           HStack {
             Text("每日在座").bold()
             Spacer()
@@ -478,7 +549,7 @@ private struct ReportCard: View {
       }.font(.subheadline).padding(16).frame(maxWidth: .infinity, minHeight: 187)
         .background(.white, in: RoundedRectangle(cornerRadius: 20))
       Text(
-        r.weekly
+        r.mode != .day
           ? "截至 " + china(min(r.end, r.days.last!.id.addingTimeInterval(86399)), "yyyy 年 M 月 d 日")
             + " · 已记录 \(r.recorded.count) 天"
           : china(r.focus, "yyyy 年 M 月 d 日") + " · 工位记录"
@@ -487,7 +558,7 @@ private struct ReportCard: View {
       .background(
         classic
           ? mist
-          : r.weekly
+          : r.mode == .month ? Color(red: 0.90, green: 0.95, blue: 1) : r.weekly
             ? Color(red: 0.92, green: 0.97, blue: 0.88) : Color(red: 1, green: 0.94, blue: 0.90)
       )
       .environment(\.colorScheme, .light).environment(\.dynamicTypeSize, .large)
@@ -559,6 +630,95 @@ private struct ReportPreview: View {
         }
         message = "已保存到相册"
       } catch { message = "保存失败，请重试" }
+    }
+  }
+}
+
+// History can select event-only days. The report links only to days with a seated duration.
+struct MonthHeatmap: View {
+  let report: ReportPeriod
+  let accent: Color
+  var selected: Date?
+  var available: Set<Date>?
+  var compact = false
+  var pick: ((Date) -> Void)?
+  @Environment(\.accessibilityReduceMotion) private var quiet
+  @State private var visible = false
+
+  private var height: CGFloat { pick == nil ? 28 : compact ? 36 : 42 }
+  private func intensity(_ level: Int) -> Double {
+    [0.0, 0.12, 0.21, 0.30, 0.39, 0.48][level]
+  }
+
+  var body: some View {
+    let offset = (ReportPeriod.calendar.component(.weekday, from: report.days[0].id) + 5) % 7
+    let rows = (report.days.count + offset + 6) / 7
+    VStack(spacing: 6) {
+      Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+        GridRow {
+          ForEach(Array("一二三四五六日"), id: \.self) { name in
+            Text(String(name)).font(.caption).foregroundStyle(.secondary).frame(height: 24)
+          }
+        }
+        ForEach(0..<rows, id: \.self) { row in
+          GridRow {
+            ForEach(0..<7, id: \.self) { col in
+              let i = row * 7 + col - offset
+              if report.days.indices.contains(i) {
+                cell(report.days[i], number: i + 1)
+              } else {
+                Color.clear.frame(maxWidth: .infinity).frame(height: height)
+              }
+            }
+          }
+        }
+      }
+      HStack(spacing: 4) {
+        if available != nil {
+          Circle().fill(accent).frame(width: 4, height: 4)
+          Text("仅有动态")
+        }
+        Spacer()
+        Text("短")
+        ForEach(1...5, id: \.self) { level in
+          RoundedRectangle(cornerRadius: 3).fill(accent.opacity(intensity(level)))
+            .frame(width: 14, height: 12)
+        }
+        Text("长")
+      }.font(.caption2).foregroundStyle(.secondary).accessibilityHidden(true)
+    }.onAppear {
+      guard pick != nil, !quiet else { return }
+      withAnimation(.easeOut(duration: 0.28)) { visible = true }
+    }.animation(quiet || pick == nil ? nil : .snappy(duration: 0.24), value: report.days[0].id)
+  }
+
+  @ViewBuilder private func cell(_ day: ReportPeriod.Day, number: Int) -> some View {
+    let total = day.data.total
+    let selectable = available?.contains(day.id) ?? (total > 0)
+    let active = selected == day.id
+    let level = total <= 0 ? 0 : min(5, 1 + Int(total / 7200))
+    let tile = RoundedRectangle(cornerRadius: compact ? 8 : 11)
+    let label = Text(String(number)).font(.subheadline.monospacedDigit().weight(.medium))
+      .foregroundStyle(selectable || total > 0 ? Color.primary : .secondary.opacity(0.58))
+      .lineLimit(1).minimumScaleFactor(0.7)
+      .frame(maxWidth: .infinity).frame(height: height)
+      .background {
+        tile.fill(accent.opacity(visible || quiet || pick == nil ? intensity(level) : 0))
+          .overlay(tile.strokeBorder(accent, lineWidth: active ? 2 : 0)).padding(2)
+      }
+      .overlay(alignment: .bottom) {
+        if selectable && total == 0 {
+          Circle().fill(accent).frame(width: 4, height: 4).padding(.bottom, 5)
+        }
+      }.contentShape(Rectangle())
+    if let pick {
+      Button { pick(day.id) } label: { label }
+        .buttonStyle(Press()).disabled(!selectable)
+        .accessibilityLabel(china(day.id, "M月d日"))
+        .accessibilityValue(total > 0 ? DeskDay.duration(total) : selectable ? "仅有动态" : "无记录")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    } else {
+      label
     }
   }
 }

@@ -50,6 +50,7 @@ struct SettingsView: View {
   @AppStorage("journalAccent") private var journalAccent = DeskTheme.pine
   @AppStorage("journalStyle") private var journal = true
   @AppStorage("deskMotion") private var animate = true
+  @AppStorage("showSeatClock") private var showSeatClock = false
   @State private var filter = EventKind.all
   @State var tab = 0
   @State private var details = false
@@ -59,7 +60,7 @@ struct SettingsView: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State var hover: Int?
   var motion: Animation? { reduceMotion || !animate ? nil : .smooth(duration: 0.24) }
-  let titles = ["设备", "锁屏与亮屏", "信号校准", "配件", "显示器", "运行记录", "通用", "自动解锁", "Bark 推送"]
+  let titles = ["设备", "锁屏与亮屏", "信号校准", "配件", "显示器", "运行记录", "通用", "自动解锁", "通知与提醒"]
   let symbols = [
     "iphone", "lock.display", "waveform.path.ecg", "keyboard", "display", "clock.arrow.circlepath",
     "gearshape", "lock.open", "bell.badge",
@@ -249,6 +250,14 @@ struct SettingsView: View {
         if p.mode == 0 { Button("开始配对") { p.pair?() } }
       }.padding(.vertical, 6)
       Toggle("启用工位感知", isOn: $p.options.enabled)
+      HStack {
+        Label("临时暂停", systemImage: "pause.circle")
+        Spacer()
+        Menu(p.pauseUntil.map { "至 " + DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "选择时长") {
+          ForEach([15,30,60], id: \.self) { n in Button("\(n) 分钟") { p.pauseFor(n) } }
+          if p.pauseUntil != nil { Button("立即恢复") { p.pauseFor(0) } }
+        }.fixedSize().disabled(!p.options.enabled && p.pauseUntil == nil)
+      }
     }
     AttendanceCard(p: p, date: nil)
     DeskCard("蓝牙信号") { graph }
@@ -356,6 +365,7 @@ struct SettingsView: View {
         range: (-100)...(p.options.near - 5), unit: " dBm")
       Text("数值越接近 0，信号越强。两个阈值至少相差 5 dBm，减少反复触发。").foregroundStyle(.secondary)
     }
+    CalibrationAdvice(p: p)
     DeskCard("在座校准", tone: Paper.lime) {
       Text("将手机放在平时的位置。根据最近 30 秒的信号中位数计算建议值，点击后生效。")
       HStack {
@@ -372,6 +382,7 @@ struct SettingsView: View {
           var o = p.options
           o.near = -68
           o.far = -79
+          o.wakeRSSI = nil
           p.options = o
         }
       }
@@ -416,6 +427,7 @@ struct SettingsView: View {
           }
           Text(e.date, formatter: Self.format).monospacedDigit().foregroundStyle(.secondary)
           Text(e.text)
+          TimingBadge(entry: e)
         }.padding(.vertical, 5)
       }.listStyle(.inset).scrollContentBackground(.hidden)
         .overlay { if entries.isEmpty { Text("当天暂无事件记录").foregroundStyle(.secondary) } }
@@ -497,6 +509,7 @@ struct SettingsView: View {
           title: "菜单栏图标", values: ["自动", "手机", "无线电波", "锁"], selection: $p.options.symbol
         ) { $0 }.frame(width: 378)
       }
+      Toggle("菜单栏显示连续在座时间", isOn: $showSeatClock)
       Text("关闭设置窗口后，NearDesk 仍在菜单栏运行。")
         .font(.callout).foregroundStyle(.secondary).padding(.leading, 29)
     }

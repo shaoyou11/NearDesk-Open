@@ -96,7 +96,7 @@ struct DeskWidget: Widget {
     StaticConfiguration(kind: "DeskStatus", provider: Provider()) { entry in
       WidgetFace(entry: entry).containerBackground(.fill.tertiary, for: .widget)
     }.configurationDisplayName("工位快照").description("查看最近一次同步，点按打开 NearDesk。")
-      .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryInline])
+      .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
   }
 }
 struct WidgetFace: View {
@@ -109,7 +109,42 @@ struct WidgetFace: View {
       fresh ? (d?.secure == true ? "lock.fill" : "lock.open.fill") : "arrow.clockwise.icloud"
     let label = fresh ? (d?.secure == true ? "已锁定" : "未锁定") : "待刷新"
     Group {
-      if family == .accessoryCircular {
+      if family == .systemSmall || family == .systemMedium {
+        let classic = Sync.cloud.bool(forKey: "widgetClassic")
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 5) {
+            Text(d?.name ?? "NearDesk").font(.subheadline.bold()).lineLimit(1)
+            Text("今日在座").font(.caption).foregroundStyle(.secondary)
+            Text(d.map { SecurityPlan.key($0.stamp) == SecurityPlan.key(entry.date)
+              ? DeskDay.duration(DeskDay($0, now: entry.date).total) : "—" } ?? "—")
+              .font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+            Label(label, systemImage: symbol).font(.caption.weight(.medium))
+            if let d { Text(d.stamp, style: .time).font(.caption2).foregroundStyle(.secondary) }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          if family == .systemMedium {
+            let items = d?.vitals?.batteries ?? []
+            VStack(spacing: 6) {
+              ForEach([true, false], id: \.self) { mouse in
+                let preferred = d.flatMap { Sync.cloud.string(forKey: "widgetMouse." + $0.id.uuidString) } ?? "MX Vertical"
+                let readings = items.filter { mouse ? $0.isMouse : $0.isKeyboard }
+                let match = readings.filter { mouse && !preferred.isEmpty && $0.model == preferred }
+                let item = (match.isEmpty ? readings : match).max { $0.sampled < $1.sampled }
+                VStack(alignment: .leading, spacing: 3) {
+                  Label(item?.model ?? (mouse ? "鼠标" : "键盘"), systemImage: mouse ? "computermouse" : "keyboard")
+                    .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+                  HStack(spacing: 4) {
+                    Text(item?.percent.map { "\($0)%" } ?? "—").font(.headline.monospacedDigit())
+                    if let item, !fresh || item.lastKnown == true { Text("上次").font(.caption2) }
+                  }
+                }.padding(7).frame(maxWidth: .infinity, alignment: .leading)
+                  .background(classic ? Color.secondary.opacity(0.09) : (mouse ? Color.blue : Color.orange).opacity(0.18),
+                    in: RoundedRectangle(cornerRadius: 13))
+              }
+            }.frame(maxWidth: .infinity)
+          }
+        }.padding(classic ? 0 : 8)
+          .background(classic ? Color.clear : Color.green.opacity(0.15), in: RoundedRectangle(cornerRadius: 18))
+      } else if family == .accessoryCircular {
         ZStack {
           AccessoryWidgetBackground()
           Image(systemName: symbol).font(.title2)

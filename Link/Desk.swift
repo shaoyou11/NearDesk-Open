@@ -1,9 +1,19 @@
 import CryptoKit
 import Foundation
 
+struct DeskTiming: Codable, Equatable {
+  var reason: String
+  var started, finished: Date
+  var boosted: Bool
+}
+struct DeskAdvice: Codable, Equatable {
+  var days, samples: Int
+  var wake, far: Int?
+}
 struct Moment: Codable, Identifiable, Equatable {
   var id = UUID(), date = Date()
   var title: String, icon: String
+  var timing: DeskTiming?
 
   // Keep the synced state labels intact for history filters and report calculations.
   var activityTitle: String {
@@ -160,6 +170,12 @@ struct Desk: Codable, Identifiable {
   var delay: Int?, idle: Int?
   var lossSeconds: Int?, sleepAfterLock: Bool?
   var smartReturn: Bool?
+  var advice: DeskAdvice?
+  var pauseUntil: Date?
+  var timedPause: Bool?
+  var sitMinutes: Int?
+  var awayUnlockAlert: Bool?
+  var lowBatteryAlert: Bool?
   var ignoreWeakRebound: Bool?
   var pushWake: Bool?, pushSleep: Bool?
   var rejection: String?
@@ -190,6 +206,10 @@ struct Request: Codable {
     case sleepAfterLock(Bool)
     case ignoreWeakRebound(Bool)
     case smartReturn(Bool)
+    case pauseMinutes(Int)
+    case sitMinutes(Int)
+    case awayUnlockAlert(Bool)
+    case lowBatteryAlert(Bool)
     case bark(Bool)
   }
   var id = UUID(), date = Date()
@@ -208,6 +228,8 @@ struct Request: Codable {
       return [16, 18, 98].contains(code) && (0...65535).contains(value)
     case .grace(let v): return [0, 60, 120, 180, 300].contains(v)
     case .lossSeconds(let v): return v == 3 || v == 6
+    case .pauseMinutes(let v): return [0, 15, 30, 60].contains(v)
+    case .sitMinutes(let v): return [0, 60, 90, 120].contains(v)
     case .delay(let v): return (10...300).contains(v) && v % 5 == 0
     case .idle(let v): return (5...300).contains(v) && v % 5 == 0
     default: return true
@@ -234,6 +256,13 @@ struct Request: Codable {
     case .sleepAfterLock(let on): return d.sleepAfterLock == on
     case .ignoreWeakRebound(let on): return d.ignoreWeakRebound == on
     case .smartReturn(let on): return d.smartReturn == on
+    case .pauseMinutes(let minutes):
+      if minutes == 0 { return d.pauseUntil == nil && d.rules?.active == true }
+      guard let end = d.pauseUntil, d.rules?.active == false else { return false }
+      return abs(end.timeIntervalSince(date) - Double(minutes * 60)) < 35
+    case .sitMinutes(let v): return d.sitMinutes == v
+    case .awayUnlockAlert(let on): return d.awayUnlockAlert == on
+    case .lowBatteryAlert(let on): return d.lowBatteryAlert == on
     case .delay(let v): return d.delay == v
     case .idle(let v): return d.idle == v
     case .bark(let v): return d.bark == v
@@ -256,7 +285,7 @@ enum Sync {
 extension Request.Kind {
   var protected: Bool {
     switch self {
-    case .faceUnlock, .faceAutomatic, .security: return true
+    case .faceUnlock, .faceAutomatic, .security, .pauseMinutes, .awayUnlockAlert: return true
     default: return false
     }
   }
@@ -264,6 +293,8 @@ extension Request.Kind {
     switch self {
     case .security: return "保存 Mac 安全设置"
     case .faceUnlock: return "远程解锁"
+    case .pauseMinutes(let minutes): return minutes == 0 ? "恢复工位感知" : "临时暂停工位感知"
+    case .awayUnlockAlert: return "更改离座解锁提醒"
     case .faceAutomatic(let value): return value ? "开启自动解锁" : "关闭自动解锁"
     default: return ""
     }

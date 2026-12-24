@@ -19,3 +19,6 @@ xcrun swiftc Link/Desk.swift Tests/PhoneLink.swift -o private/PhoneLinkTest
 private/PhoneLinkTest
 xcrun swiftc Link/Desk.swift Phone/ReportData.swift Tests/ReportTest.swift -o private/ReportTest
 private/ReportTest
+
+xcrun swiftc Link/Desk.swift Mac/Preferences.swift Mac/Presence.swift Mac/SignalTrace.swift Tests/InsightTest.swift -o private/insight-test
+private/insight-test

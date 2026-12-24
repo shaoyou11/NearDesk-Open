@@ -35,6 +35,62 @@ extension Connected {
       }.labelsHidden().pickerStyle(.menu).disabled(blocked).font(.subheadline)
     }
   }
+  @ViewBuilder private var reminderControls: some View {
+    if let minutes = mac.sitMinutes, let away = mac.awayUnlockAlert, let low = mac.lowBatteryAlert {
+      let sit = HStack {
+        Label("久坐提醒", systemImage: "figure.stand")
+        Spacer()
+        Picker("久坐提醒", selection: Binding(get: { minutes }, set: { m.send(.sitMinutes($0), to: d.id) })) {
+          Text("关闭").tag(0)
+          ForEach([60, 90, 120], id: \.self) { Text("\($0) 分钟").tag($0) }
+        }.labelsHidden().pickerStyle(.menu)
+      }.font(.subheadline).disabled(blocked)
+      let alert = control("离座后解锁提醒", "lock.trianglebadge.exclamationmark", away, Request.Kind.awayUnlockAlert)
+      let battery = control("外设电量低于 20%", "battery.25percent", low, Request.Kind.lowBatteryAlert)
+      if classic { sit; alert; battery } else {
+        sit.settingRow(.peach)
+        alert.settingRow(.lilac)
+        battery.settingRow(.green)
+      }
+      if minutes > 0 || away || low {
+        Text("由 Mac 检测。离座后重新计算久坐时间。").font(.footnote).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+      }
+    }
+  }
+  @ViewBuilder private func sensorExtras(_ r: Rules) -> some View {
+    if mac.timedPause == true {
+      let pause = Menu {
+        if mac.pauseUntil != nil {
+          Button("立即恢复") { m.send(.pauseMinutes(0), to: d.id) }
+        }
+        ForEach([15,30,60], id: \.self) { minutes in
+          Button("暂停 \(minutes) 分钟") { m.send(.pauseMinutes(minutes), to: d.id) }
+        }
+      } label: {
+        HStack {
+          Label("临时暂停", systemImage: "pause.circle")
+          Spacer()
+          Text(mac.pauseUntil.map { china($0) + " 恢复" } ?? (r.active ? "选择时长" : "已停用"))
+          Image(systemName: "chevron.up.chevron.down").font(.caption)
+        }.contentShape(Rectangle())
+      }.disabled(blocked || (!r.active && mac.pauseUntil == nil)).font(.subheadline)
+      if classic { pause } else { pause.settingRow(.peach) }
+    }
+    if let a = mac.advice {
+      let tip = VStack(alignment: .leading, spacing: 5) {
+        Label("近 7 天校准建议", systemImage: "waveform.path.ecg").font(.subheadline.weight(.medium))
+        if let wake = a.wake, let far = a.far {
+          Text("亮屏 \(wake) · 离开 \(far) dBm").monospacedDigit()
+          Text("可在 Mac「信号校准」中确认应用。").foregroundStyle(.secondary)
+        } else {
+          Text("已采集 \(a.days) 天 · \(a.samples) 个样本，等待更多有效数据").foregroundStyle(.secondary)
+        }
+      }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).padding(.vertical, 8)
+      tip
+    }
+  }
   @ViewBuilder private func returnMode(_ rules: Rules) -> some View {
     if let smart = mac.smartReturn {
       let row = HStack {
@@ -340,6 +396,7 @@ extension Connected {
       }
       line("cellularbars", "靠近 / 离开", "\(r.near) / \(r.far) dBm").settingRow(.peach)
       line("sensor", "工位感知", r.active ? "运行中" : "已暂停").settingRow(.green)
+      sensorExtras(r)
     }.sheet(isPresented: $editing) {
       WakeEditor(r: r) { level, count in m.send(.wakeRule(level, count), to: d.id) }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -414,6 +471,7 @@ extension Connected {
       Toggle(isOn: Binding(get: { m.native }, set: { on in Task { await m.notifications(on) } })) {
         Label("原生通知", systemImage: "bell")
       }.disabled(m.syncing).settingRow(.sky)
+      reminderControls
       control("Bark 推送", "paperplane", mac.bark, Request.Kind.bark).disabled(!mac.ready).settingRow(.green)
       if mac.bark && mac.ready, let w = mac.pushWake, let s = mac.pushSleep {
         control("亮屏通知", "sun.max", w, Request.Kind.pushWake).settingRow(.sun)
@@ -1085,6 +1143,7 @@ extension Connected {
           Divider()
           line("cellularbars", "靠近 / 离开", "\(r.near) / \(r.far) dBm")
           line("sensor", "工位感知", r.active ? "运行中" : "已暂停")
+          sensorExtras(r)
         }.slab()
           .sheet(isPresented: $editing) {
             WakeEditor(r: r) { level, count in m.send(.wakeRule(level, count), to: d.id) }
@@ -1153,6 +1212,7 @@ extension Connected {
         Toggle(
           isOn: Binding(get: { m.native }, set: { on in Task { await m.notifications(on) } })
         ) { Label("原生通知", systemImage: "bell") }.disabled(m.syncing)
+        reminderControls
         control("Bark 推送", "paperplane", mac.bark, Request.Kind.bark).disabled(!mac.ready)
         if mac.bark && mac.ready, let w = mac.pushWake, let s = mac.pushSleep {
           control("亮屏通知", "sun.max", w, Request.Kind.pushWake)

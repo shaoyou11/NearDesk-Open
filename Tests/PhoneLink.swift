@@ -104,7 +104,7 @@ import Foundation
     }
     let past = Date.distantPast
     func accepts(_ r: Request) -> Bool { r.accepted(by: desk.id, since: past, previous: past) }
-    for kind in [Request.Kind.grace(90), .lossSeconds(0), .lossSeconds(4), .lossSeconds(7), .idle(4), .idle(301), .delay(5), .delay(11), .delay(305)] {
+    for kind in [Request.Kind.grace(90), .pauseMinutes(1), .pauseMinutes(-1), .sitMinutes(30), .lossSeconds(0), .lossSeconds(4), .lossSeconds(7), .idle(4), .idle(301), .delay(5), .delay(11), .delay(305)] {
       precondition(!accepts(Request(target: desk.id, kind: kind)))
     }
     for kind in [
@@ -117,7 +117,7 @@ import Foundation
       precondition(!r.accepted(by: desk.id, since: past, previous: r.date))
       precondition(!r.accepted(by: desk.id, since: r.date, previous: past))
     }
-    for kind in [Request.Kind.lossSeconds(3), .lossSeconds(6), .sleepAfterLock(false), .sleepAfterLock(true), .smartReturn(false), .smartReturn(true), .ignoreWeakRebound(false), .ignoreWeakRebound(true)] {
+    for kind in [Request.Kind.lossSeconds(3), .sitMinutes(0), .sitMinutes(90), .awayUnlockAlert(true), .lowBatteryAlert(true), .pauseMinutes(15), .lossSeconds(6), .sleepAfterLock(false), .sleepAfterLock(true), .smartReturn(false), .smartReturn(true), .ignoreWeakRebound(false), .ignoreWeakRebound(true)] {
       let original = Request(target: desk.id, kind: kind)
       let request = try JSONDecoder().decode(Request.self, from: JSONEncoder().encode(original))
       var snapshot = desk
@@ -128,6 +128,15 @@ import Foundation
       case .sleepAfterLock(let value): snapshot.sleepAfterLock = value
       case .ignoreWeakRebound(let value): snapshot.ignoreWeakRebound = value
       case .smartReturn(let value): snapshot.smartReturn = value
+      case .sitMinutes(let v): snapshot.sitMinutes = v
+      case .lowBatteryAlert(let v): snapshot.lowBatteryAlert = v
+      case .awayUnlockAlert(let v):
+        precondition(kind.protected)
+        snapshot.awayUnlockAlert = v
+      case .pauseMinutes(let m):
+        precondition(kind.protected)
+        snapshot.pauseUntil = request.date.addingTimeInterval(Double(m * 60))
+        snapshot.rules = Rules(active: false, lock: true, wake: true, quick: false, level: -65, count: 2, hits: 3, near: -68, far: -79, startup: false, unlock: true, allowed: true, schedule: "")
       default: preconditionFailure()
       }
       let response = try JSONDecoder().decode(Desk.self, from: JSONEncoder().encode(snapshot))

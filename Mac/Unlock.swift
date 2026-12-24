@@ -149,7 +149,7 @@ final class ReturnAccess: ObservableObject {
         if !LocalLogin.confirm(box, pid: pid, allowed: { awake() && allowed() }) {
           if idle() > 2 { LocalLogin.clear(box, pid: pid) }
           log("Face ID 授权或焦点变化，已取消")
-        }
+        } else { DeskReminders.shared.authorizedUnlock() }
       }
     }
     DispatchQueue.main.async(execute: attempt)
@@ -245,6 +245,7 @@ final class ReturnAccess: ObservableObject {
           log("焦点或授权已变化，未提交回车")
           return
         }
+        SignalTrace.shared.submittedUnlock()
         log("已向系统登录窗口发送一次回车")
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
           if !locked() {

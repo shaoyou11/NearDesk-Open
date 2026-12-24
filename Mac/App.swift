@@ -57,6 +57,9 @@ func brighten() -> Bool {
     quickPanel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
+    temporary.isEnabled = prefs.options.enabled || prefs.pauseUntil != nil
+    temporary.title = prefs.pauseUntil.map { "暂停至 " + DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "临时暂停"
+    temporary.submenu?.items.last?.isHidden = prefs.pauseUntil == nil
     let day = DeskDay(prefs.attendanceSnapshot())
     let current =
       day.current.map { "连续在座 " + DeskDay.duration(day.end.timeIntervalSince($0)) + "  ·  " } ?? ""
@@ -158,6 +161,7 @@ func brighten() -> Bool {
     prefs.log("系统报告显示器已关闭")
   }
   @objc func light() {
+    SignalTrace.shared.displayWoke()
     screenSleeping = false
     Bark.shared.event(true)
     if let start = pending {
@@ -283,6 +287,8 @@ func brighten() -> Bool {
         self.detector.lastGood = ProcessInfo.processInfo.systemUptime
         self.detector.weakSince = nil
         self.detector.departureSamples = []
+        self.detector.fadingSince = nil
+        self.detector.reboundBase = nil
         self.detector.nearbyHits = []
         self.detector.deskHits = []
       }
@@ -312,6 +318,14 @@ func brighten() -> Bool {
     toggle.state = active ? .on : .off
     toggle.target = self
     toggle.action = #selector(pause)
+    let durations = NSMenu()
+    for m in [15, 30, 60, 0] {
+      let option = durations.addItem(withTitle: m == 0 ? "立即恢复" : "\(m) 分钟", action: #selector(pauseTimed(_:)), keyEquivalent: "")
+      option.tag = m
+      option.target = self
+    }
+    temporary.submenu = durations
+    menu.addItem(temporary)
     pair.title = "开启 3 分钟配对"
     pair.target = self
     pair.action = #selector(enroll)
@@ -387,6 +401,25 @@ func brighten() -> Bool {
       ?? NSImage(systemSymbolName: "iphone", accessibilityDescription: "NearDesk")
     item.button?.toolTip = state.title
   }
+  let temporary = NSMenuItem()
+  @objc func pauseTimed(_ sender: NSMenuItem) { prefs.pauseFor(sender.tag) }
+  private var nextDuration = 0.0
+  private func refreshDuration(_ now: Double) {
+    guard let b = item.button else { return }
+    guard active && detector.home && prefs.mode == 2 && UserDefaults.standard.bool(forKey: "showSeatClock") else {
+      if !b.title.isEmpty { b.title = ""; b.imagePosition = .imageOnly }
+      nextDuration = 0
+      return
+    }
+    guard now >= nextDuration else { return }
+    nextDuration = now + 5
+    let day = DeskDay(prefs.attendanceSnapshot())
+    guard let start = day.current else { b.title = ""; return }
+    let minutes = max(0, Int(day.end.timeIntervalSince(start)) / 60)
+    b.imagePosition = .imageLeading
+    b.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    b.title = String(format: " %d:%02d", minutes / 60, minutes % 60)
+  }
   @objc func pause() { prefs.options.enabled.toggle() }
   @objc func enroll() {
     if fd >= 0 {
@@ -395,6 +428,7 @@ func brighten() -> Bool {
     }
   }
   @objc func reset() {
+    DeskReminders.shared.resetPresence()
     access.cancel()
     if fd >= 0 {
       if let source = reader {
@@ -425,6 +459,10 @@ func brighten() -> Bool {
   var chunk = [UInt8](repeating: 0, count: 2048)
   func tick() {
     let now = ProcessInfo.processInfo.systemUptime
+    prefs.resumeIfDue(Date())
+    refreshDuration(now)
+    DeskReminders.shared.observe(detector, active: active && !prefs.testing && fd >= 0 && now - last < 4,
+      secure: locked(), now: now)
     if fd < 0 {
       guard now >= nextTry else { return }
       nextTry = now + 1
@@ -529,7 +567,8 @@ func brighten() -> Bool {
         }
       }
     }
-    SignalTrace.shared.record(a, detector: detector, action: action, options: prefs.options)
+    SignalTrace.shared.record(a, detector: detector, action: action, options: prefs.options,
+      extra: line.hasPrefix("FAST1 "), testing: prefs.testing)
     if !wasHome && detector.home { prefs.log(wasAway ? "回到工位" : "确认在座") }
     if !wasAway && detector.away { prefs.log("确认离开") }
     state.title = detector.status
@@ -549,6 +588,7 @@ func brighten() -> Bool {
       let wakeAtLock = wakeID
       let sleepRequested = prefs.options.sleepsOnDeparture && !prefs.testing
       let initiated = !locked() && lockMac()
+      if initiated { SignalTrace.shared.requestedLock() }
       report(initiated ? "已请求锁屏" : "未发起自动锁屏")
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
         guard let self else { return }
