@@ -83,6 +83,22 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     }
     return d
   }
+  private var lastQuery: SnapshotQuery?
+  @discardableResult
+  func requestSnapshot(for id: UUID) -> SnapshotQuery? {
+    refresh()
+    guard let current = desk, current.id == id, current.readOnly == false else { return nil }
+    let now = Date()
+    if let lastQuery, lastQuery.valid(for: id, at: now),
+       now.timeIntervalSince(lastQuery.date) < 15 {
+      return lastQuery.answered(by: current) ? nil : lastQuery
+    }
+    let query = SnapshotQuery(target: id, date: now)
+    lastQuery = query
+    Sync.put(query, SnapshotQuery.key(id))
+    Sync.cloud.synchronize()
+    return query
+  }
   func refresh() {
     Sync.cloud.synchronize()
     read()

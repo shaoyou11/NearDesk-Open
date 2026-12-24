@@ -103,6 +103,36 @@ struct MacVitals: Codable {
   let system: String
 }
 
+// Read-only snapshot requests never share a key or a receipt with control commands.
+struct SnapshotQuery: Codable, Equatable {
+  let target: UUID
+  var id = UUID()
+  var date = Date()
+  static func key(_ target: UUID) -> String { "refresh." + target.uuidString }
+  func valid(for device: UUID, at now: Date) -> Bool {
+    target == device && (-5...60).contains(now.timeIntervalSince(date))
+  }
+  func answered(by snapshot: Desk) -> Bool {
+    snapshot.id == target && snapshot.refreshReceipt == id && snapshot.recent
+  }
+}
+
+struct SnapshotSchedule {
+  private var lastReply: Date = .distantPast
+  private var lastQuery: UUID?
+  mutating func accept(_ query: SnapshotQuery?, for device: UUID, at now: Date) -> UUID? {
+    guard let query, query.valid(for: device, at: now), query.id != lastQuery,
+      now.timeIntervalSince(lastReply) >= 15 else { return nil }
+    lastReply = now
+    lastQuery = query.id
+    return query.id
+  }
+  static func due(after stamp: Date, at now: Date, resting: Bool, changed: Bool) -> Bool {
+    let age = now.timeIntervalSince(stamp)
+    return changed || age < -5 || age >= (resting ? 1800 : 120)
+  }
+}
+
 struct Desk: Codable, Identifiable {
   var vitals: MacVitals?
   var id = UUID(), stamp = Date(), name = "Mac mini"
@@ -115,6 +145,8 @@ struct Desk: Codable, Identifiable {
   var trustedPhone: String?
   var challenge: UUID?
   var phoneReady: Bool?
+  var refreshReceipt: UUID?
+  var restingSync: Bool?
   var receipt: UUID?
   var delay: Int?, idle: Int?
   var pushWake: Bool?, pushSleep: Bool?

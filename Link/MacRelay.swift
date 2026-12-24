@@ -105,6 +105,7 @@
     }
     private var nonce = UUID()
     func rotate() { nonce = UUID() }
+    private var schedule = SnapshotSchedule()
     private var since: Date?
     private var previous = Date.distantPast
     private var waiting: Request?
@@ -288,6 +289,8 @@
           waiting = nil
           Sync.cloud.removeObject(forKey: key)
           Sync.cloud.removeObject(forKey: cmd)
+          Sync.cloud.removeObject(forKey: SnapshotQuery.key(desk.id))
+          desk.refreshReceipt = nil
           desk.events = []
           desk.hardware = nil
           desk.vitals = nil
@@ -427,13 +430,22 @@
       }
       let signalPresent = connected && sample[1] == 1 && sample[3] < 5000 && sample[0] == 2
         && (-110 ... -1).contains(sample[2])
-      guard
-        desk.vitals?.sampled != latestVitals?.sampled || (desk.signal != nil) != signalPresent || dirty || desk.connected != connected || desk.grace != p.options.nearby
+      let now = Date()
+      let query: SnapshotQuery? = Sync.read(SnapshotQuery.key(desk.id))
+      if let reply = schedule.accept(query, for: desk.id, at: now) {
+        desk.refreshReceipt = reply
+        dirty = true
+      }
+      // Keep local telemetry on its original cadence. Only publish periodic snapshots here.
+      let resting = secure && !lit && p.state == "已离开"
+      let changed = dirty || desk.connected != connected || desk.grace != p.options.nearby
           || desk.delay != p.options.delay || desk.idle != p.options.idle
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
-          || desk.firmware != p.firmware || desk.stamp.timeIntervalSinceNow < -45
+          || desk.firmware != p.firmware
+      guard SnapshotSchedule.due(after: desk.stamp, at: now, resting: resting, changed: changed)
       else { return }
+      desk.restingSync = resting
       desk.vitals = latestVitals
       desk.rules = rules
       let points = p.lastTrace.isEmpty ? (desk.hardware?.points ?? []) : p.lastTrace.suffix(61).map {
@@ -466,7 +478,7 @@
       desk.idle = p.options.idle
       desk.stamp = Date()
       Sync.put(desk, key)
-      if dirty { Sync.cloud.synchronize() }
+      if changed { Sync.cloud.synchronize() }
       defaults.set(desk.stamp.timeIntervalSince1970, forKey: "linkStamp")
       defaults.set(desk.events.count, forKey: "linkCount")
       defaults.set(AXIsProcessTrusted(), forKey: "linkAX")

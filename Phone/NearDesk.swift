@@ -100,6 +100,8 @@ struct Connected: View {
   @State private var armed = false
   @State private var feedback = RefreshPhase.idle
   @State private var requestStamp: Date?
+  @State private var query: SnapshotQuery?
+  @Environment(\.scenePhase) private var appPhase
   @State private var ripple = false
   @State private var pulse = 0
   private let threshold: CGFloat = 70
@@ -155,6 +157,14 @@ struct Connected: View {
   var motion: Animation? { quiet ? nil : .snappy(duration: 0.23) }
   var body: some View {
     pages
+      .onChange(of: d.id, initial: true) {
+        resetRefresh()
+        if !d.recent { beginRefresh() }
+      }
+      .onChange(of: appPhase) {
+        if appPhase == .active && !d.recent { beginRefresh() }
+      }
+      .task(id: requestStamp) { await awaitSnapshot() }
       .onChange(of: classic) {
         folded = false
         settingsRoute = nil
@@ -236,19 +246,10 @@ struct Connected: View {
                 }
               }
             }
-            if index == 0 {
-                refreshControl
-              } else {
-                Button {
-                  refresh()
-                } label: {
-                  Image(systemName: "arrow.clockwise").symbolEffect(.rotate, value: iconMotion && !quiet ? refreshed : 0)
-                    .refreshBadge(classicTint: classic ? tint : nil)
-                }.accessibilityLabel("同步快照")
-              }
+            refreshControl
           }.frame(minHeight: 44)
           if !d.recent {
-            Label("上次更新 " + china(d.stamp, "MM-dd HH:mm") + " · 等待同步", systemImage: "icloud.slash")
+            Label("上次更新 " + china(d.stamp, "MM-dd HH:mm") + (d.restingSync == true ? " · 离座低频同步" : " · 等待同步"), systemImage: "icloud.slash")
               .font(.footnote).foregroundStyle(.orange)
           }
           content()
@@ -288,8 +289,7 @@ struct Connected: View {
     }
   }
   func refresh() {
-    refreshed += 1
-    m.refresh()
+    beginRefresh()
   }
   func toggleLive() {
     Task { do { try await live.toggle(d) } catch { m.result = "无法开启实时活动，请检查系统设置中的实时活动权限。" } }
@@ -863,7 +863,7 @@ private enum RefreshPhase {
     case .syncing: "正在同步"
     case .updated: "已更新"
     case .unchanged: "暂无新数据"
-    case .stale: "快照已过期"
+    case .stale: "同步延迟"
     }
   }
 }
@@ -885,11 +885,11 @@ extension Connected {
     guard requestStamp == nil else { return }
     requestStamp = d.stamp
     feedback = .syncing
-    m.refresh()
+    refreshed += 1
+    query = m.requestSnapshot(for: d.id)
   }
   private var refreshControl: some View {
     Button {
-      refreshed += 1
       beginRefresh()
     } label: {
       HStack(spacing: 6) {
@@ -916,30 +916,32 @@ extension Connected {
     .allowsHitTesting(requestStamp == nil)
     .accessibilityLabel("同步快照").accessibilityValue(feedback.label)
     .sensoryFeedback(.impact(weight: .light), trigger: pulse) { _, _ in haptics }
-    .onChange(of: d.id) { _, _ in resetRefresh() }
-    .onChange(of: tab) { _, value in if value != 0 { resetRefresh() } }
-    .onDisappear { resetRefresh() }
-    .task(id: requestStamp) {
-      guard let stamp = requestStamp else { return }
-      defer { if !Task.isCancelled && requestStamp == stamp { resetRefresh() } }
-      do {
-        for i in 0..<15 {
-          try await Task.sleep(for: .milliseconds(200))
-          if i >= 1, let snapshot = m.desk, snapshot.id == d.id, snapshot.stamp > stamp { break }
-        }
-        guard !Task.isCancelled, let latest = m.desk, latest.id == d.id else { return }
-        let updated = latest.stamp > stamp && latest.recent
-        withAnimation(motion) {
-          feedback = updated ? .updated : latest.recent ? .unchanged : .stale
-        }
-        if updated && !quiet {
-          withAnimation(.easeOut(duration: 0.65)) { ripple = true }
-        }
-        try await Task.sleep(for: .milliseconds(1250))
-      } catch {}
-    }
+  }
+  private func awaitSnapshot() async {
+    guard let stamp = requestStamp else { return }
+    let device = d.id
+    let sent = query
+    defer { if !Task.isCancelled && requestStamp == stamp { resetRefresh() } }
+    do {
+      for _ in 0..<(sent == nil ? 3 : 24) {
+        try await Task.sleep(for: .milliseconds(500))
+        guard let latest = m.desk, latest.id == device else { return }
+        if sent?.answered(by: latest) ?? (latest.stamp > stamp && latest.recent) { break }
+      }
+      guard !Task.isCancelled, let latest = m.desk, latest.id == device else { return }
+      let updated = latest.recent && latest.stamp > stamp
+      let delayed = sent.map { !$0.answered(by: latest) } ?? !latest.recent
+      withAnimation(motion) {
+        feedback = delayed ? .stale : updated ? .updated : .unchanged
+      }
+      if updated && !delayed && !quiet && iconMotion {
+        withAnimation(.easeOut(duration: 0.65)) { ripple = true }
+      }
+      try await Task.sleep(for: .milliseconds(delayed ? 3000 : 1250))
+    } catch {}
   }
   private func resetRefresh() {
+    query = nil
     ripple = false
     requestStamp = nil
     feedback = .idle

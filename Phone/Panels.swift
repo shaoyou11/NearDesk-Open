@@ -529,7 +529,7 @@ private struct AboutNearDesk: View {
         }
       } label: { Label("亮屏与回座", systemImage: "chair") }.settingRow(.peach)
       DisclosureGroup {
-        Text("点按工位页面的 Mac 图标查看运行状态。Mac 约每 45 秒采样一次，iCloud 同步可能有延迟。")
+        Text("点按工位页面的 Mac 图标查看运行状态。Mac 约每 45 秒采样，常规每 2 分钟同步。离座锁定并熄屏后每 30 分钟同步，重要变化会立即请求同步。点刷新可向 Mac 请求新快照，送达时间受 iCloud 影响。")
         Text("CPU 和网络速率取约 1 秒的采样值。上下行速率为有线与无线网卡的合计。PMU 温度是电源管理芯片传感器的平均值。系统热状态由 macOS 提供。")
       } label: { Label("Mac 运行状态与采样", systemImage: "cpu") }.settingRow(.sky)
       DisclosureGroup {
@@ -1130,7 +1130,7 @@ private struct ClassicAboutNearDesk: View {
                 }
               }
               DisclosureGroup("Mac 运行状态与采样") {
-                Text("点按工位页面的 Mac 图标查看运行状态。Mac 约每 45 秒采样一次，iCloud 同步可能有延迟。")
+                Text("点按工位页面的 Mac 图标查看运行状态。Mac 约每 45 秒采样，常规每 2 分钟同步。离座锁定并熄屏后每 30 分钟同步，重要变化会立即请求同步。点刷新可向 Mac 请求新快照，送达时间受 iCloud 影响。")
                 Text("CPU 和网络速率取约 1 秒的采样值。上下行速率为有线与无线网卡的合计。PMU 温度是电源管理芯片传感器的平均值。系统热状态由 macOS 提供。")
               }
               DisclosureGroup("实时活动与通知") {

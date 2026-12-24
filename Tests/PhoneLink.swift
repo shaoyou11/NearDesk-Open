@@ -6,6 +6,32 @@ import Foundation
     let midnight = ISO8601DateFormatter().date(from: "2026-12-23T00:00:00+08:00")!
     func at(_ t: Double) -> Date { midnight.addingTimeInterval(t) }
     func mark(_ t: Double, _ title: String) -> Moment { Moment(date: at(t), title: title, icon: "") }
+    var sample = Desk()
+    let stamp = at(0)
+    for (resting, interval) in [(false, 120.0), (true, 1800.0)] {
+      precondition(!SnapshotSchedule.due(after: stamp, at: at(interval - 1), resting: resting, changed: false))
+      precondition(SnapshotSchedule.due(after: stamp, at: at(interval), resting: resting, changed: false))
+      precondition(SnapshotSchedule.due(after: stamp, at: at(1), resting: resting, changed: true))
+    }
+    let refresh = SnapshotQuery(target: sample.id, date: stamp)
+    var schedule = SnapshotSchedule()
+    precondition(schedule.accept(refresh, for: UUID(), at: stamp) == nil)
+    precondition(schedule.accept(refresh, for: sample.id, at: at(61)) == nil)
+    precondition(schedule.accept(refresh, for: sample.id, at: stamp) == refresh.id)
+    precondition(schedule.accept(refresh, for: sample.id, at: at(16)) == nil)
+    let second = SnapshotQuery(target: sample.id, date: at(1))
+    precondition(schedule.accept(second, for: sample.id, at: at(10)) == nil)
+    precondition(schedule.accept(second, for: sample.id, at: at(16)) == second.id)
+    sample.receipt = refresh.id
+    precondition(!refresh.answered(by: sample))
+    sample.refreshReceipt = second.id
+    precondition(second.answered(by: sample) && sample.receipt == refresh.id)
+    sample.stamp = Date().addingTimeInterval(-151)
+    precondition(!second.answered(by: sample) && !sample.recent)
+    sample.refreshReceipt = nil
+    let legacyBytes = try JSONEncoder().encode(sample)
+    let oldSnapshot = try JSONDecoder().decode(Desk.self, from: legacyBytes)
+    precondition(oldSnapshot.restingSync == nil && oldSnapshot.refreshReceipt == nil)
     var history = Desk()
     history.stamp = at(600)
     history.events = [mark(500,"在工位"), mark(300,"已暂停"), mark(250,"在工位"),
