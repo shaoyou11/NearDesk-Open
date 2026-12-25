@@ -20,6 +20,43 @@ func brighten() -> Bool {
     == kIOReturnSuccess
 }
 @main final class MenuApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+  func remoteLockRequested() {
+    relock.revokeReturn()
+    access.cancel()
+  }
+  private var relock = AwayRelock()
+  // Screen Sharing keeps an assertion while connected, including when the viewer is reading.
+  // An unavailable power/session snapshot is not evidence that the Mac is unattended.
+  private func remoteOrUnknown() -> Bool {
+    var raw: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
+      let assertions = raw?.takeRetainedValue() as? [AnyHashable: [[String: Any]]],
+      !assertions.isEmpty else { return true }
+    return assertions.values.contains { rows in
+      rows.contains { row in
+        let process = row["Process Name"] as? String
+        let name = row["AssertName"] as? String ?? ""
+        return process == "screensharingd" || name == "Remote user is connected"
+          || name == "Remote user active"
+      }
+    }
+  }
+  private func localUnlocked() -> Bool {
+    guard let s = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    return s["kCGSSessionOnConsoleKey"] as? Bool == true
+      && s["kCGSSessionUserIDKey"] as? UInt32 == getuid()
+      && s["CGSSessionScreenIsLocked"] as? Bool != true
+  }
+  private func relockIdle() -> Double {
+    let source = CGEventSourceStateID.combinedSessionState
+    guard !CGEventSource.buttonState(source, button: .left),
+          !CGEventSource.buttonState(source, button: .right),
+          !CGEventSource.buttonState(source, button: .center) else { return 0 }
+    return min(idleTime(), CGEventSource.secondsSinceLastEventType(source, eventType: .keyUp),
+      CGEventSource.secondsSinceLastEventType(source, eventType: .leftMouseUp),
+      CGEventSource.secondsSinceLastEventType(source, eventType: .rightMouseDragged),
+      CGEventSource.secondsSinceLastEventType(source, eventType: .otherMouseDragged))
+  }
   private let attendance = NSMenuItem()
   private let quickPanel = NSPopover()
   private let classicMenu = NSMenu()
@@ -105,6 +142,7 @@ func brighten() -> Bool {
   let prefs = Preferences()
   let access = ReturnAccess.shared
   @objc func revokeReturn(_ n: Notification) {
+    relock.restart()
     access.cancel()
     #if DESK_LINK
       MacRelay.shared.rotate()
@@ -250,6 +288,10 @@ func brighten() -> Bool {
       guard let self else { return }
       let o = self.prefs.options
       var departureOnly = old
+      departureOnly.awayRelock = o.awayRelock
+      departureOnly.awayIdleMinutes = o.awayIdleMinutes
+      if old.relocks != o.relocks || old.relockMinutes != o.relockMinutes { self.relock.restart() }
+      if old.enabled != o.enabled || old.lock != o.lock { self.relock = AwayRelock() }
       departureOnly.lossConfirmation = o.lossConfirmation
       departureOnly.sleepAfterLock = o.sleepAfterLock
       departureOnly.ignoreWeakRebound = o.ignoreWeakRebound
@@ -428,6 +470,7 @@ func brighten() -> Bool {
     }
   }
   @objc func reset() {
+    relock = AwayRelock()
     DeskReminders.shared.resetPresence()
     access.cancel()
     if fd >= 0 {
@@ -580,16 +623,33 @@ func brighten() -> Bool {
     ) { [weak self] text in
       self?.report(text)
     }
-    if action == .lock {
+    if detector.away && prefs.options.relocks && frames.count > 1 {
+      for frame in frames.dropLast() {
+        let v = frame.split(whereSeparator: { $0.isWhitespace }).dropFirst().compactMap { Int($0) }
+        if v.count != 6 || v[0] != 2 || v[1] != 1 || v[4] >= 12000
+          || (v[3] < 5000 && v[2] >= prefs.options.far) { relock.restart() }
+      }
+    }
+    let repeatLock = relock.evaluate(detector, wasHome: wasHome, sample: a, now: now,
+      options: prefs.options, testing: prefs.testing, unlocked: localUnlocked(),
+      busy: remoteOrUnknown(), idle: relockIdle())
+    if action == .lock || repeatLock {
+      if prefs.options.relocks && (remoteOrUnknown() || !localUnlocked()) {
+        relock.restart()
+        prefs.log("远程连接中或会话状态不明，暂缓锁屏")
+        return
+      }
+      if repeatLock && relockIdle() < Double(max(prefs.options.relockMinutes * 60, prefs.options.idle)) { return }
       access.cancel()
       let token = access.generation
       let allowed = access.ready && prefs.options.wake && !prefs.testing
+        && (!repeatLock || relock.permitsReturn)
       let requestedAt = ProcessInfo.processInfo.systemUptime
       let wakeAtLock = wakeID
       let sleepRequested = prefs.options.sleepsOnDeparture && !prefs.testing
       let initiated = !locked() && lockMac()
-      if initiated { SignalTrace.shared.requestedLock() }
-      report(initiated ? "已请求锁屏" : "未发起自动锁屏")
+      if initiated && !repeatLock { SignalTrace.shared.requestedLock() }
+      report(initiated ? (repeatLock ? "离座期间空闲，已请求重新锁屏" : "已请求锁屏") : "未发起自动锁屏")
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
         guard let self else { return }
         let success = locked()

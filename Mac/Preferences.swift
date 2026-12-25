@@ -8,6 +8,10 @@ struct Options: Codable, Equatable {
   var symbol = "自动"
   var lossConfirmation: Int?
   var sleepAfterLock: Bool?
+  var awayRelock: Bool?
+  var awayIdleMinutes: Int?
+  var relocks: Bool { awayRelock ?? true }
+  var relockMinutes: Int { min(60, max(1, awayIdleMinutes ?? 5)) }
   var resumeAt: Date?
   var ignoreWeakRebound: Bool?
   var filtersRebound: Bool { ignoreWeakRebound ?? true }

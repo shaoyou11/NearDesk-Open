@@ -82,6 +82,8 @@ class Notices: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
     case .lossSeconds(let t): d.lossSeconds = t
     case .sleepAfterLock(let on): d.sleepAfterLock = on
     case .ignoreWeakRebound(let on): d.ignoreWeakRebound = on
+    case .awayRelock(let on): d.awayRelock = on
+    case .awayIdleMinutes(let v): d.awayIdleMinutes = v
     case .smartReturn(let on): d.smartReturn = on
     case .sitMinutes(let v): d.sitMinutes = v
     case .awayUnlockAlert(let on): d.awayUnlockAlert = on

@@ -114,6 +114,32 @@ extension Connected {
       Text("更新至 Mac 1.8.6 并同步后可选择回座解锁模式。").font(.footnote).foregroundStyle(.secondary)
     }
   }
+  @ViewBuilder private func relockSettings(_ rules: Rules) -> some View {
+    if let on = mac.awayRelock, let minutes = mac.awayIdleMinutes {
+      VStack(alignment: .leading, spacing: classic ? 10 : 0) {
+        let toggle = control("离座期间重新锁定", "lock.rotation", on, Request.Kind.awayRelock)
+        if classic { toggle } else { toggle.settingRow(.green) }
+        if on {
+          let duration = HStack {
+            Label("空闲时长", systemImage: "timer")
+            Spacer()
+            Picker("空闲时长", selection: Binding(
+              get: { minutes }, set: { m.send(.awayIdleMinutes($0), to: d.id) }
+            )) {
+              ForEach(1...60, id: \.self) { Text("\($0) 分钟").tag($0) }
+            }.labelsHidden().pickerStyle(.menu)
+          }.disabled(blocked).font(.subheadline)
+          if classic { duration } else { duration.settingRow(.sky) }
+          Text("离座后 Mac 被解锁，空闲满设定时长再锁定。系统屏幕共享断开后重新计时。")
+            .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, classic ? 0 : 48).padding(.vertical, 4)
+        }
+      }.disabled(!rules.lock).animation(motion, value: on)
+    } else {
+      Text("更新至 Mac 1.8.9 并同步后，可设置离座期间重新锁定。").font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+
   @ViewBuilder private func departureControls(_ rules: Rules, delay: Int) -> some View {
     if let seconds = mac.lossSeconds, let sleep = mac.sleepAfterLock {
       let timing = HStack {
@@ -140,6 +166,7 @@ extension Connected {
         Text("更新至 Mac 1.8.7 并同步后可设置弱信号回升过滤。").font(.footnote).foregroundStyle(.secondary)
       }
       if classic { display } else { display.settingRow(.lilac) }
+      relockSettings(rules)
     } else {
       Text("更新至 Mac 1.8.5 并同步后，可设置弱信号确认和锁定后熄屏。")
         .font(.footnote).foregroundStyle(.secondary)

@@ -1,6 +1,45 @@
 import Foundation
 
 enum Action { case lock, wake, none }
+// Only a real home -> away transition qualifies. A cold start with no phone is not a departure.
+struct AwayRelock {
+  private var departed = false
+  // A repeat lock cannot turn a manual/remote lock into an automatic return.
+  private(set) var permitsReturn = false
+  mutating func revokeReturn() { permitsReturn = false }
+  private var since: Double?
+  private var previous: Double?
+  mutating func restart() { since = nil; previous = nil }
+
+  mutating func evaluate(_ d: Detector, wasHome: Bool, sample a: [Int], now: Double,
+    options o: Options, testing: Bool, unlocked: @autoclosure () -> Bool,
+    busy: @autoclosure () -> Bool, idle: @autoclosure () -> Double
+  ) -> Bool {
+    guard d.away, !d.home, o.enabled, o.lock, !testing, a.count == 6,
+          a[0] == 2, a[1] == 1, (0..<12000).contains(a[4]), a[3] >= 0 else {
+      self = AwayRelock()
+      return false
+    }
+    if wasHome {
+      departed = true
+      permitsReturn = unlocked()
+      restart()
+      return false
+    }
+    guard departed, o.relocks, d.near.isEmpty, d.displayHits.isEmpty, d.earlyRequest == nil,
+      d.boostUntil <= now, a[3] >= 5000 || ((-110 ... -1).contains(a[2]) && a[2] < o.far),
+      unlocked(), !busy()
+    else { restart(); return false }
+    if let previous, !(0...4).contains(now - previous) { since = nil }
+    previous = now
+    if since == nil { since = now }
+    let duration = Double(o.relockMinutes * 60)
+    guard now - (since ?? now) >= duration, idle() >= max(duration, Double(o.idle)) else { return false }
+    restart()
+    return true
+  }
+}
+
 struct Detector {
   var home = false, away = false
   var lastGood = 0.0

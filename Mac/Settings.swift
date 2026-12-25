@@ -306,6 +306,19 @@ struct SettingsView: View {
       Toggle("自动锁定后熄屏", isOn: Binding(
         get: { p.options.sleepsOnDeparture }, set: { p.options.sleepAfterLock = $0 }
       )).disabled(!p.options.lock)
+      Divider()
+      VStack(alignment: .leading, spacing: 10) {
+        Toggle("离座期间重新锁定", isOn: Binding(
+          get: { p.options.relocks }, set: { p.options.awayRelock = $0 }
+        ))
+        if p.options.relocks {
+          DeskValue(title: "空闲时长", icon: "timer", value: Binding(
+            get: { p.options.relockMinutes }, set: { p.options.awayIdleMinutes = $0 }
+          ), range: 1...60, unit: " 分钟")
+          Text("离座后 Mac 被解锁，空闲满设定时长再锁定。系统屏幕共享期间暂停计时，断开后重新计时。")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+      }.disabled(!p.options.lock).animation(motion, value: p.options.relocks)
     }
     DeskCard("回到工位", tone: Paper.lime) {
       HStack(spacing: 36) {

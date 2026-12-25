@@ -267,6 +267,48 @@ import Foundation
     }
     precondition(back.home)
     print("短暂离座、超时、信号消失和返回测试通过")
+    do {
+      var o = Options()
+      precondition(o.relocks && o.relockMinutes == 5)
+      o.awayIdleMinutes = 1
+      var d = Detector()
+      d.away = true
+      var relock = AwayRelock()
+      func check(_ t: Int, departed: Bool = false, busy: Bool = false, idle: Double = 400,
+                 locked: Bool = false, test: Bool = false, signal: Int? = nil, lost: Bool = false) -> Bool {
+        relock.evaluate(d, wasHome: departed,
+          sample: [2,1,signal ?? -54,signal == nil ? 80000 : 100,lost ? 12000 : 1,t],
+          now: Double(t), options: o, testing: test, unlocked: !locked, busy: busy, idle: idle)
+      }
+      for t in 0...100 { precondition(!check(t)) } // startup without phone
+      precondition(!check(101, departed: true) && relock.permitsReturn)
+      for t in 102...300 { precondition(!check(t, locked: true)) }
+      for t in 301...500 { precondition(!check(t, busy: t < 450 || t > 459)) }
+      for t in 501...560 { precondition(!check(t)) }
+      precondition(!check(561, idle: 4))
+      precondition(!check(562, signal: -73))
+      for t in 563...622 { precondition(!check(t)) }
+      precondition(check(623))
+      relock.revokeReturn()
+      for t in 624...683 { precondition(!check(t)) }
+      precondition(check(684) && !relock.permitsReturn)
+      for t in 685...740 { precondition(!check(t)) }
+      precondition(!check(755)) // no catch-up on a sample gap
+      for t in 756...840 { precondition(!check(t, lost: t == 790)) }
+      precondition(!check(841, departed: true, locked: true) && !relock.permitsReturn)
+      o.awayRelock = false
+      for t in 842...920 { precondition(!check(t)) }
+      o.awayRelock = true
+      o.idle = 180
+      for t in 921...1000 { precondition(!check(t, idle: 100)) }
+      d.near = [1000]
+      precondition(!check(1001))
+      d.near = []
+      for t in 1002...1100 { precondition(!check(t, test: t == 1050)) }
+      d.home = true; d.away = false
+      for t in 1101...1200 { precondition(!check(t)) }
+      print("离座重锁、远程重连、输入保护、手动锁定、暂停与断流测试通过")
+    }
     print("OK")
   }
 }

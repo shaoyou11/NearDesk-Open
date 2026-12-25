@@ -303,7 +303,7 @@
           app.wakeDisplay()
         }
       case .lock:
-        app.access.cancel()
+        app.remoteLockRequested()
         if !locked() && !lockMac() { desk.rejection = "系统未接受锁屏请求" }
       case .grace(let value): app.prefs.options.nearbySeconds = value
       case .delay(let value): app.prefs.options.delay = value
@@ -311,6 +311,8 @@
       case .lossSeconds(let value): app.prefs.options.lossConfirmation = value
       case .sleepAfterLock(let on): app.prefs.options.sleepAfterLock = on
       case .ignoreWeakRebound(let on): app.prefs.options.ignoreWeakRebound = on
+      case .awayRelock(let on): app.prefs.options.awayRelock = on
+      case .awayIdleMinutes(let v): app.prefs.options.awayIdleMinutes = v
       case .smartReturn(let on): app.prefs.options.smartReturn = on
       case .pauseMinutes(let m):
         guard app.prefs.pauseUntil != nil || (m > 0 && app.prefs.options.enabled) else {
@@ -665,7 +667,7 @@
           desk.rejection = "未确认锁屏，请检查 Mac"
         }
         if case .lock = r.kind, secure {
-          app.access.cancel()
+          app.remoteLockRequested()
           app.report("已确认 iPhone 远程锁屏")
           add("远程锁屏已确认", "lock.fill")
         }
@@ -705,6 +707,8 @@
           || desk.lossSeconds != p.options.lossSeconds
           || desk.sleepAfterLock != p.options.sleepsOnDeparture
           || desk.ignoreWeakRebound != p.options.filtersRebound
+          || desk.awayRelock != p.options.relocks
+          || desk.awayIdleMinutes != p.options.relockMinutes
           || desk.smartReturn != p.options.smart
           || desk.bark != bark.enabled || desk.ready != bark.configured
           || desk.pushWake != bark.wake || desk.pushSleep != bark.sleep
@@ -751,6 +755,8 @@
       desk.lossSeconds = p.options.lossSeconds
       desk.sleepAfterLock = p.options.sleepsOnDeparture
       desk.ignoreWeakRebound = p.options.filtersRebound
+      desk.awayRelock = p.options.relocks
+      desk.awayIdleMinutes = p.options.relockMinutes
       desk.smartReturn = p.options.smart
       desk.stamp = Date()
       guard publish else { return }
